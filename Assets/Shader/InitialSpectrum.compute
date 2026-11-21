@@ -1,0 +1,105 @@
+#pragma kernel CS_InitializeSpectrum
+
+#define PI 3.14159265358979323846
+
+RWTexture2D<float4> _InitialSpectrum;
+int _Resolution, _Seed;
+float _LengthScale, _Gravity, _Depth;
+float _Scale, _Alpha, _PeakOmega, _Gamma;
+float _Direction, _SpreadBlend, _Swell, _ShortWavesFade;
+float _LowCutoff, _HighCutoff;
+
+// Integer hashing keeps the random sequence fixed for a given pixel and seed.
+uint Hash(uint value)
+{
+    value ^= value >> 16;
+    value *= 0x7feb352du;
+    value ^= value >> 15;
+    value *= 0x846ca68bu;
+    value ^= value >> 16;
+    return value;
+}
+
+float UniformOpen(uint value)
+{
+    // 23 bits plus a half-step gives 0 < u < 1, so log(u) stays finite.
+    return ((Hash(value) >> 9) + 0.5f) / 8388608.0f;
+}
+
+float2 Gaussian(uint seed)
+{
+    float radius = sqrt(-2.0f * log(UniformOpen(seed)));
+    float angle = 2.0f * PI * UniformOpen(seed ^ 0x9e3779b9u);
+    return radius * float2(cos(angle), sin(angle));
+}
+
+float TMACorrection(float omega)
+{
+    float omegaH = omega * sqrt(_Depth / _Gravity);
+    if (omegaH <= 1.0f)
+        return 0.5f * omegaH * omegaH;
+    if (omegaH < 2.0f)
+        return 1.0f - 0.5f * (2.0f - omegaH) * (2.0f - omegaH);
+    return 1.0f;
+}
+
+float JONSWAP(float omega)
+{
+    float sigma = omega <= _PeakOmega ? 0.07f : 0.09f;
+    float peakDistance = (omega / _PeakOmega - 1.0f) / sigma;
+    float r = exp(-0.5f * peakDistance * peakDistance);
+    float ratio = _PeakOmega / omega;
+    return _Scale * TMACorrection(omega) * _Alpha * _Gravity * _Gravity
+        * pow(abs(omega), -5.0f) * exp(-1.25f * pow(abs(ratio), 4.0f)) * pow(abs(_Gamma), r);
+}
+
+// Retain the tutorial's directional spreading and polynomial approximation.
+float NormalizationFactor(float s)
+{
+    if (s < 5.0f)
+        return (((-0.000564f * s + 0.00776f) * s - 0.044f) * s + 0.192f) * s + 0.163f;
+    return (((-4.80e-08f * s + 1.07e-05f) * s - 9.53e-04f) * s + 5.90e-02f) * s + 3.93e-01f;
+}
+
+float DirectionSpectrum(float theta, float omega)
+{
+    float ratio = omega / _PeakOmega;
+    float s = omega <= _PeakOmega ? 6.97f * pow(abs(ratio), 5.0f) : 9.77f * pow(abs(ratio), -2.5f);
+    s += 16.0f * tanh(min(ratio, 20.0f)) * _Swell * _Swell;
+    float directional = NormalizationFactor(s) * pow(abs(cos(0.5f * (theta - _Direction))), 2.0f * s);
+    return lerp(2.0f * PI * cos(theta) * cos(theta), directional, _SpreadBlend);
+}
+
+[numthreads(8, 8, 1)]
+void CS_InitializeSpectrum(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_Resolution || id.y >= (uint)_Resolution)
+        return;
+
+    float deltaK = 2.0f * PI / _LengthScale;
+    float2 k = (float2(id.xy) - _Resolution * 0.5f) * deltaK;
+    float kLength = length(k);
+    if (kLength == 0.0f || kLength < _LowCutoff || kLength > _HighCutoff)
+    {
+        _InitialSpectrum[id.xy] = 0.0f;
+        return;
+    }
+
+    // Finite-depth dispersion. The exponential form avoids cosh overflow.
+    float kh = kLength * _Depth;
+    float decay = exp(-2.0f * kh);
+    float tanhKh = (1.0f - decay) / (1.0f + decay);
+    float sechSquared = 4.0f * decay / ((1.0f + decay) * (1.0f + decay));
+    float omega = sqrt(_Gravity * kLength * tanhKh);
+    float dOmegaDk = _Gravity * (tanhKh + kh * sechSquared) / (2.0f * omega);
+
+    float density = JONSWAP(omega) * DirectionSpectrum(atan2(k.y, k.x), omega);
+    density *= exp(-_ShortWavesFade * _ShortWavesFade * kLength * kLength / 10000.0f);
+
+    // Convert d(omega) d(theta) density into a discrete Cartesian k cell.
+    // Retain the tutorial's factor 2 for the later synthesis convention.
+    float weight = sqrt(max(0.0f, 2.0f * density * abs(dOmegaDk) / kLength * deltaK * deltaK));
+    uint seed = id.x + id.y * (uint)_Resolution + (uint)_Seed;
+    float2 h0 = Gaussian(seed) * weight;
+    _InitialSpectrum[id.xy] = float4(h0, 0.0f, 0.0f);
+}

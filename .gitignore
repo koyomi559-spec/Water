@@ -18,3 +18,5 @@
 *.slnx
 *.suo
 *.user
+/.dsh-bundles/
+/.air-acp/
