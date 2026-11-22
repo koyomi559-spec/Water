@@ -1,15 +1,65 @@
+// ============================================================================
+// FFT 海洋核心 GPU 计算着色器（InitialSpectrum.compute）
+// 作用：完成单层海面从频域到空间域的全部 6 步 GPU 计算：
+//   [初始化阶段，参数变化时执行 1 次]
+//     1. CS_InitializeSpectrum    : 按 JONSWAP + TMA + 方向扩散模型生成随机初始复频谱 H0(k) 与静态色散频率 ω(k)
+//     2. CS_PackSpectrumConjugate : 将 H0(k) 与镜像共轭 conj(H0(-k)) 打包到同一张纹理，保证逆变换结果为实数
+//   [逐帧模拟阶段，每帧每波段执行 1 次]
+//     3. CS_UpdateAndPackSpectrum : 读取静态色散表推进时间相位，求出高度/水平位移/坡度/水平偏导频谱，并两两打包
+//     4. CS_HorizontalIFFT        : Stockham 蝶形算法执行逐行（水平方向）一维 IFFT
+//     5. CS_VerticalIFFT          : Stockham 蝶形算法执行逐列（竖直方向）一维 IFFT，并修正中心化频谱的交替符号
+//     6. CS_AssembleOceanMaps     : 计算 Jacobian 压缩率与时域泡沫历史，输出位移/泡沫图与坡度/Jacobian/泡沫图
+// ============================================================================
+
 #pragma kernel CS_InitializeSpectrum
+#pragma kernel CS_PackSpectrumConjugate
+#pragma kernel CS_UpdateAndPackSpectrum
+#pragma kernel CS_HorizontalIFFT
+#pragma kernel CS_VerticalIFFT
+#pragma kernel CS_AssembleOceanMaps
 
 #define PI 3.14159265358979323846
 
-RWTexture2D<float4> _InitialSpectrum;
-int _Resolution, _Seed;
-float _LengthScale, _Gravity, _Depth;
-float _Scale, _Alpha, _PeakOmega, _Gamma;
-float _Direction, _SpreadBlend, _Swell, _ShortWavesFade;
-float _LowCutoff, _HighCutoff;
+// ==================== 纹理通道布局契约 ====================
+// 1. 复数均按 (实部, 虚部) 排列；实值场 F、G 按 F + i·G 打包后做 IFFT，结果实部=F、虚部=G。
+// 2. _PackedSpectrum            : RG = H0(k)，BA = conj(H0(-k))。
+// 3. _Dispersion                : R  = 静态色散角频率 ω(k)。
+// 4. 位移场（打包与空间输出）     : RGBA = (Dx, Dz, H, ∂Dz/∂x)。
+// 5. 偏导场（打包与空间输出）     : RGBA = (∂H/∂x, ∂H/∂z, ∂Dx/∂x, ∂Dz/∂z)。
+// 6. _DisplacementAndFoam       : RGBA = (水平X位移, 高度Y, 水平Z位移, 泡沫)。
+// 7. _SlopeAndJacobian          : RGBA = (修正X坡度, 修正Z坡度, 原始Jacobian, 泡沫)。
 
-// Integer hashing keeps the random sequence fixed for a given pixel and seed.
+RWTexture2D<float4> _InitialSpectrum;            // 输出：初始复频谱 H0(k)，RG = 实部/虚部
+Texture2D<float4> _InitialSpectrumInput;         // 输入：供共轭打包读取的初始复频谱 H0(k)
+RWTexture2D<float4> _PackedSpectrum;             // 输出：共轭打包频谱 RG=H0(k), BA=conj(H0(-k))
+Texture2D<float4> _PackedSpectrumInput;          // 输入：逐帧演化读取的静态共轭打包频谱
+RWTexture2D<float> _Dispersion;                  // 输出：预计算的静态色散频率表 ω(k)
+Texture2D<float> _DispersionInput;               // 输入：逐帧演化直接查表的静态色散频率 ω(k)
+RWTexture2D<float4> _PackedDisplacementSpectrum; // 输出：待做 IFFT 的打包位移频谱 (Dx+iDz, H+i·dDz/dx)
+RWTexture2D<float4> _PackedDerivativeSpectrum;   // 输出：待做 IFFT 的打包偏导频谱 (dH/dx+i·dH/dz, dDx/dx+i·dDz/dz)
+Texture2D<float4> _IfftInput;                    // 输入：当前方向一维 IFFT 的源纹理
+RWTexture2D<float4> _IfftOutput;                 // 输出：当前方向一维 IFFT 的目标纹理
+Texture2D<float4> _SpatialDisplacementInput;     // 输入：IFFT 后的空间位移场 (Dx, Dz, H, dDz/dx)
+Texture2D<float4> _SpatialDerivativesInput;      // 输入：IFFT 后的空间偏导场 (dH/dx, dH/dz, dDx/dx, dDz/dz)
+RWTexture2D<float4> _DisplacementAndFoam;        // 输出：最终顶点位移与泡沫贴图
+RWTexture2D<float4> _SlopeAndJacobian;           // 输出：最终法线坡度、Jacobian 与泡沫贴图
+RWTexture2D<float> _FoamHistory;                 // 读写：上一帧累积的泡沫历史（0 ~ 1）
+
+int _Resolution, _Seed;                          // _Resolution: 频谱边长(2的幂)；_Seed: 高斯随机种子
+float _LengthScale, _Gravity, _Depth;            // _LengthScale: 周期长度(m)；_Gravity: 重力(m/s²)；_Depth: 水深(m)
+float _SpectrumTime;                             // 当前模拟时间 t（秒）
+float4 _PrimaryShape, _SecondaryShape;           // 主/次风谱形状参数：(scale, alpha, peakOmega, gamma)
+float4 _PrimarySpreading, _SecondarySpreading;   // 主/次风谱方向参数：(主风向弧度, 扩散混合, 涌浪度, 短波衰减)
+float _LowCutoff, _HighCutoff, _BandBlend;       // 波数下限截止、上限截止、边界平滑重叠比例
+float2 _WaveSharpness;                           // X/Z 轴水平位移尖峰缩放系数（Choppiness）
+float _FoamBias, _FoamPower, _FoamAdd, _FoamDecayRate, _FoamStep; // 泡沫阈值、整形幂次、增量率、衰减率、60fps归一化步长
+int _ResetFoam;                                  // 是否重置泡沫历史（1=首帧清零，0=延续上一帧历史）
+
+// ============================================================================
+// 第一部分：随机数生成与 JONSWAP 海洋波谱数学函数
+// ============================================================================
+
+// 确定性整数哈希（Murmur/Wang 混合）：保证同一像素坐标与种子每次生成完全一致的伪随机数。
 uint Hash(uint value)
 {
     value ^= value >> 16;
@@ -20,12 +70,14 @@ uint Hash(uint value)
     return value;
 }
 
+// 将 32 位哈希映射到开区间 (0, 1) 内的均匀分布浮点数。
+// 取高 23 位并加 0.5 步长，确保 u 严格大于 0 且小于 1，避免后续 log(u) 出现 -inf。
 float UniformOpen(uint value)
 {
-    // 23 bits plus a half-step gives 0 < u < 1, so log(u) stays finite.
     return ((Hash(value) >> 9) + 0.5f) / 8388608.0f;
 }
 
+// Box-Muller 变换：生成一对互相独立的标准正态分布随机复数 (ξ_r, ξ_i) ~ N(0, 1)。
 float2 Gaussian(uint seed)
 {
     float radius = sqrt(-2.0f * log(UniformOpen(seed)));
@@ -33,6 +85,8 @@ float2 Gaussian(uint seed)
     return radius * float2(cos(angle), sin(angle));
 }
 
+// TMA（Texel-Marsen-Arsloe）有限水深能量衰减修正系数 Φ(ω, h)：
+// 深水时趋近 1，浅水低频长波受海底摩擦影响能量按分段抛物线衰减。
 float TMACorrection(float omega)
 {
     float omegaH = omega * sqrt(_Depth / _Gravity);
@@ -43,17 +97,28 @@ float TMACorrection(float omega)
     return 1.0f;
 }
 
-float JONSWAP(float omega)
+// 计算一维 JONSWAP + TMA 频率能量密度谱 S(ω)。
+// 参数：omega = 角频率；shape = (scale, alpha, peakOmega, gamma)。
+float JONSWAP(float omega, float4 shape)
 {
-    float sigma = omega <= _PeakOmega ? 0.07f : 0.09f;
-    float peakDistance = (omega / _PeakOmega - 1.0f) / sigma;
+    float scale = shape.x;
+    float alpha = shape.y;
+    float peakOmega = shape.z;
+    float gamma = shape.w;
+    // 谱峰左右两侧采用不同的峰值展宽系数 σ（左窄 0.07、右宽 0.09）
+    float sigma = omega <= peakOmega ? 0.07f : 0.09f;
+    float peakDistance = (omega / peakOmega - 1.0f) / sigma;
     float r = exp(-0.5f * peakDistance * peakDistance);
-    float ratio = _PeakOmega / omega;
-    return _Scale * TMACorrection(omega) * _Alpha * _Gravity * _Gravity
-        * pow(abs(omega), -5.0f) * exp(-1.25f * pow(abs(ratio), 4.0f)) * pow(abs(_Gamma), r);
+    // 用倒数连乘替代昂贵的 pow(omega, -5) 与 pow(ratio, 4)
+    float inverseOmega = rcp(omega);
+    float inverseOmega2 = inverseOmega * inverseOmega;
+    float ratio = peakOmega * inverseOmega;
+    float ratio2 = ratio * ratio;
+    return scale * TMACorrection(omega) * alpha * _Gravity * _Gravity
+        * (inverseOmega2 * inverseOmega2 * inverseOmega) * exp(-1.25f * ratio2 * ratio2) * pow(abs(gamma), r);
 }
 
-// Retain the tutorial's directional spreading and polynomial approximation.
+// Hasselmann 方向扩散分布的归一化系数 Q(s) 分段多项式近似（沿用教程公式）。
 float NormalizationFactor(float s)
 {
     if (s < 5.0f)
@@ -61,45 +126,301 @@ float NormalizationFactor(float s)
     return (((-4.80e-08f * s + 1.07e-05f) * s - 9.53e-04f) * s + 5.90e-02f) * s + 3.93e-01f;
 }
 
-float DirectionSpectrum(float theta, float omega)
+// 计算方向扩散分布 D(θ, ω)，描述能量如何围绕主风向分布。
+// 参数：theta = 波矢量方位角；omega = 角频率；peakOmega = 谱峰频率；spreading = (主风向, 混合, 涌浪度, 短波衰减)。
+float DirectionSpectrum(float theta, float omega, float peakOmega, float4 spreading)
 {
-    float ratio = omega / _PeakOmega;
-    float s = omega <= _PeakOmega ? 6.97f * pow(abs(ratio), 5.0f) : 9.77f * pow(abs(ratio), -2.5f);
-    s += 16.0f * tanh(min(ratio, 20.0f)) * _Swell * _Swell;
-    float directional = NormalizationFactor(s) * pow(abs(cos(0.5f * (theta - _Direction))), 2.0f * s);
-    return lerp(2.0f * PI * cos(theta) * cos(theta), directional, _SpreadBlend);
+    float direction = spreading.x;
+    float blend = spreading.y;
+    float swell = spreading.z;
+    float ratio = omega / peakOmega;
+    float ratio2 = ratio * ratio;
+    // 方向集中指数 s：谱峰附近最集中，向低频和高频两侧展宽；涌浪度 swell 额外收窄波束
+    float s = ratio <= 1.0f ? 6.97f * ratio2 * ratio2 * ratio : 9.77f * rcp(ratio2 * sqrt(ratio));
+    s += 16.0f * tanh(min(ratio, 20.0f)) * swell * swell;
+    float directional = NormalizationFactor(s) * pow(abs(cos(0.5f * (theta - direction))), 2.0f * s);
+    float cosine = cos(theta);
+    // 按 blend 在简单余弦平方分布与完整方向扩散之间插值
+    return lerp(2.0f * PI * cosine * cosine, directional, blend);
 }
 
+// 综合能量密度：JONSWAP 频率谱 × 方向扩散 × 高频短波高斯衰减。
+float SpectralDensity(float omega, float angle, float kLength, float4 shape, float4 spreading)
+{
+    float shortWaveFade = spreading.w * kLength;
+    return JONSWAP(omega, shape) * DirectionSpectrum(angle, omega, shape.z, spreading)
+        * exp(-shortWaveFade * shortWaveFade / 10000.0f);
+}
+
+// 将纹理像素坐标 pixel 转换为以纹理中心为直流零频的二维波矢量 k = (kx, kz)（单位 rad/m）。
+float2 WaveVector(uint2 pixel, float deltaK)
+{
+    return (float2(pixel) - _Resolution * 0.5f) * deltaK;
+}
+
+// 求导专用波矢量：Nyquist 边界轴（pixel.x == 0 或 pixel.y == 0）是自身的共轭镜像，
+// 乘以奇对称因子 i·k 时必须将其对应分量置零，才能确保逆变换后的导数场严格为实数。
+float2 DerivativeWaveVector(uint2 pixel, float2 k)
+{
+    return float2(pixel.x == 0u ? 0.0f : k.x, pixel.y == 0u ? 0.0f : k.y);
+}
+
+// 复数乘以虚数单位 i：i * (a + bi) = (-b + ai)。
+float2 MultiplyByI(float2 value)
+{
+    return float2(-value.y, value.x);
+}
+
+// 复数乘法：(a.x + i·a.y) * (b.x + i·b.y)。
+float2 ComplexMultiply(float2 a, float2 b)
+{
+    return float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+// ============================================================================
+// 第二部分：初始化频谱与共轭打包 Kernel
+// ============================================================================
+
+// Kernel 1：生成静态初始频谱 H0(k) 与静态色散频率表 ω(k)。
 [numthreads(8, 8, 1)]
 void CS_InitializeSpectrum(uint3 id : SV_DispatchThreadID)
 {
-    if (id.x >= (uint)_Resolution || id.y >= (uint)_Resolution)
+    if (any(id.xy >= (uint)_Resolution))
         return;
 
+    // 频域相邻采样点间距 Δk = 2π / L
     float deltaK = 2.0f * PI / _LengthScale;
-    float2 k = (float2(id.xy) - _Resolution * 0.5f) * deltaK;
+    float2 k = WaveVector(id.xy, deltaK);
     float kLength = length(k);
-    if (kLength == 0.0f || kLength < _LowCutoff || kLength > _HighCutoff)
+    // 包含平滑过渡区在内的有效波数范围
+    float lowStart = _LowCutoff * (1.0f - _BandBlend);
+    float highEnd = _HighCutoff * (1.0f + _BandBlend);
+    if (kLength == 0.0f || kLength < lowStart || kLength > highEnd)
     {
         _InitialSpectrum[id.xy] = 0.0f;
+        _Dispersion[id.xy] = 0.0f;
         return;
     }
 
-    // Finite-depth dispersion. The exponential form avoids cosh overflow.
+    // 有限水深色散关系：ω = sqrt(g·k·tanh(k·h))。
+    // 使用 exp(-2kh) 改写 tanh 和 sech²，彻底避免大水深时 cosh(kh) 浮点上溢。
     float kh = kLength * _Depth;
     float decay = exp(-2.0f * kh);
     float tanhKh = (1.0f - decay) / (1.0f + decay);
     float sechSquared = 4.0f * decay / ((1.0f + decay) * (1.0f + decay));
     float omega = sqrt(_Gravity * kLength * tanhKh);
+    // 将静态色散角频率存入 _Dispersion，供每帧演化直接查表
+    _Dispersion[id.xy] = omega;
+    // 雅可比转换因子 dω/dk，用于把极坐标 (ω, θ) 能量密度换算到笛卡尔波数格子 (kx, kz)
     float dOmegaDk = _Gravity * (tanhKh + kh * sechSquared) / (2.0f * omega);
 
-    float density = JONSWAP(omega) * DirectionSpectrum(atan2(k.y, k.x), omega);
-    density *= exp(-_ShortWavesFade * _ShortWavesFade * kLength * kLength / 10000.0f);
+    // 多尺度频带边界平滑权重，使相邻波段在重叠区平滑交接
+    float band = 1.0f;
+    if (_BandBlend > 0.0f && _LowCutoff > 0.0f)
+        band = smoothstep(lowStart, _LowCutoff * (1.0f + _BandBlend), kLength);
+    if (_BandBlend > 0.0f && _HighCutoff > 0.0f)
+        band *= 1.0f - smoothstep(_HighCutoff * (1.0f - _BandBlend), highEnd, kLength);
 
-    // Convert d(omega) d(theta) density into a discrete Cartesian k cell.
-    // Retain the tutorial's factor 2 for the later synthesis convention.
-    float weight = sqrt(max(0.0f, 2.0f * density * abs(dOmegaDk) / kLength * deltaK * deltaK));
+    // 叠加主风谱与（启用的）次风谱的能量密度
+    float angle = atan2(k.y, k.x);
+    float density = SpectralDensity(omega, angle, kLength, _PrimaryShape, _PrimarySpreading);
+    if (_SecondaryShape.x > 0.0f)
+        density += SpectralDensity(omega, angle, kLength, _SecondaryShape, _SecondarySpreading);
+
+    // 由功率谱密度换算离散复振幅权重（保留教程的系数 2 约定以匹配后续合成公式）
+    float weight = sqrt(max(0.0f, 2.0f * band * density * abs(dOmegaDk) / kLength * deltaK * deltaK));
     uint seed = id.x + id.y * (uint)_Resolution + (uint)_Seed;
-    float2 h0 = Gaussian(seed) * weight;
-    _InitialSpectrum[id.xy] = float4(h0, 0.0f, 0.0f);
+    _InitialSpectrum[id.xy] = float4(Gaussian(seed) * weight, 0.0f, 0.0f);
+}
+
+// Kernel 2：将每个波矢量 k 的 H0(k) 与相反波矢量 -k 的复共轭 conj(H0(-k)) 打包至同一纹素。
+// 后续逐帧演化只需读 1 次纹理即可构造厄米对称频谱，保证逆傅里叶变换结果纯实数。
+[numthreads(8, 8, 1)]
+void CS_PackSpectrumConjugate(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint)_Resolution))
+        return;
+
+    // 中心化频谱下 -k 对应的镜像像素坐标为 (N - x) mod N
+    uint2 opposite = ((uint)_Resolution - id.xy) % (uint)_Resolution;
+    float2 h0 = _InitialSpectrumInput.Load(int3(id.xy, 0)).rg;
+    float2 oppositeH0 = _InitialSpectrumInput.Load(int3(opposite, 0)).rg;
+    _PackedSpectrum[id.xy] = float4(h0, oppositeH0.x, -oppositeH0.y);
+}
+
+// ============================================================================
+// 第三部分：逐帧频域时间演化与打包 Kernel
+// ============================================================================
+
+// 将两个对应实数空间场的频谱 F(k)、G(k) 合并为一个复频谱 F(k) + i·G(k)。
+// 经一次 IFFT 后，结果的实部即实场 f(x)，虚部即实场 g(x)，从而让 IFFT 次数减半。
+float2 PackRealFields(float2 f, float2 g)
+{
+    return f + MultiplyByI(g);
+}
+
+// Kernel 3：按时间 t 推进波高频谱 H(k,t)，同时推导水平位移、表面坡度及 Jacobian 所需偏导，
+// 并直接两两打包为 2 张四通道复数频谱，一步交付后续 IFFT。
+[numthreads(8, 8, 1)]
+void CS_UpdateAndPackSpectrum(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint)_Resolution))
+        return;
+
+    int3 pixel = int3(id.xy, 0);
+    float4 packed = _PackedSpectrumInput.Load(pixel);
+    float2 waveVector = WaveVector(id.xy, 2.0f * PI / _LengthScale);
+    float kLengthSquared = dot(waveVector, waveVector);
+    // 1 / |k|，直流零频处保护为 0
+    float inverseLength = kLengthSquared > 0.0f ? rsqrt(kLengthSquared) : 0.0f;
+    float2 derivativeK = DerivativeWaveVector(id.xy, waveVector);
+
+    // 直接查静态色散表得到 ω(k)，计算旋转因子 e^{±iωt}
+    float omega = _DispersionInput.Load(pixel);
+    float sinPhase, cosPhase;
+    sincos(omega * _SpectrumTime, sinPhase, cosPhase);
+    // Tessendorf 时间演化公式：H(k,t) = H0(k)·e^{iωt} + conj(H0(-k))·e^{-iωt}
+    float2 height = ComplexMultiply(packed.rg, float2(cosPhase, sinPhase))
+        + ComplexMultiply(packed.ba, float2(cosPhase, -sinPhase));
+
+    // 空间求导等价于频域乘以 i·k：
+    //   高度坡度 ∂H/∂x = i·kx·H，∂H/∂z = i·kz·H
+    //   水平位移（Choppiness）Dx = i·(kx/|k|)·H，Dz = i·(kz/|k|)·H
+    float2 iHeight = MultiplyByI(height);
+    float2 slopeX = iHeight * derivativeK.x;
+    float2 slopeZ = iHeight * derivativeK.y;
+    float2 displacementX = slopeX * inverseLength;
+    float2 displacementZ = slopeZ * inverseLength;
+
+    // 计算水平位移的空间一阶偏导，用于组装阶段求解 Jacobian 面积压缩率
+    float2 dDxDx = MultiplyByI(displacementX) * derivativeK.x;
+    float2 iDz = MultiplyByI(displacementZ);
+    float2 dDzDx = iDz * derivativeK.x;
+    float2 dDzDz = iDz * derivativeK.y;
+
+    // 两两打包 8 个实数空间场到 2 张 ARGBFloat（4 组复数通道）
+    _PackedDisplacementSpectrum[id.xy] = float4(
+        PackRealFields(displacementX, displacementZ), PackRealFields(height, dDzDx));
+    _PackedDerivativeSpectrum[id.xy] = float4(
+        PackRealFields(slopeX, slopeZ), PackRealFields(dDxDx, dDzDz));
+}
+
+// ============================================================================
+// 第四部分：基于共享内存的 Stockham 一维/二维 IFFT Kernel
+// ============================================================================
+
+#define IFFT_THREADS 128   // 每个线程组固定 128 条线程，协同变换一整行或一整列
+#define IFFT_MAX_SIZE 1024 // 支持的最大单边分辨率（共享内存双缓冲上限）
+
+// 线程组共享内存乒乓双缓冲（Ping-Pong）：每级蝶形从 source 读、写入 1-source，无需位反转预排。
+groupshared float4 ifftValues[2][IFFT_MAX_SIZE];
+
+// 使用 Stockham 自动排序蝶形算法对单行（vertical=false）或单列（vertical=true）执行逆 FFT。
+// 每个 float4 独立承载两组复数（RG 与 BA），同时完成 2 路复数一维 IFFT。
+// 参数：lineIndex = 当前行号或列号；lane = 线程组内局部索引 (0..127)；vertical = 是否纵向变换。
+void TransformLine(uint lineIndex, uint lane, bool vertical)
+{
+    uint size = (uint)_Resolution;
+    uint halfSize = size >> 1;
+    // 提前算出最小相位步长 2π / N，避免在蝶形内层循环重复做除法
+    float angleStep = 2.0f * PI / size;
+
+    // 阶段 1：将整行或整列从全局纹理并行加载到共享内存缓冲 0
+    for (uint inputIndex = lane; inputIndex < size; inputIndex += IFFT_THREADS)
+    {
+        uint2 pixel = vertical ? uint2(lineIndex, inputIndex) : uint2(inputIndex, lineIndex);
+        ifftValues[0][inputIndex] = _IfftInput.Load(int3(pixel, 0));
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // 阶段 2：按蝶形对（pair ∈ [0, N/2)）执行 log2(N) 级 Stockham 蝶形迭代。
+    // 每对仅读一次 even/odd、算一次旋转因子与复数乘法，同时写出 pair 与 pair+halfSize 两个结果。
+    uint source = 0;
+    for (uint stride = halfSize; stride > 0; stride >>= 1)
+    {
+        uint target = 1 - source;
+        for (uint pair = lane; pair < halfSize; pair += IFFT_THREADS)
+        {
+            // stride 恒为 2 的幂，用按位与替代整数除法定位当前蝶形块起始偏移
+            uint block = pair & ~(stride - 1u);
+            uint evenIndex = block + pair;
+            float2 twiddle;
+            sincos(angleStep * block, twiddle.y, twiddle.x);
+            float4 even = ifftValues[source][evenIndex];
+            float4 odd = ifftValues[source][evenIndex + stride];
+            float4 rotatedOdd = float4(ComplexMultiply(twiddle, odd.rg), ComplexMultiply(twiddle, odd.ba));
+            ifftValues[target][pair] = even + rotatedOdd;
+            ifftValues[target][pair + halfSize] = even - rotatedOdd;
+        }
+        // 等待本组所有线程写完当前级结果，再切换读写缓冲进入下一级
+        GroupMemoryBarrierWithGroupSync();
+        source = target;
+    }
+
+    // 阶段 3：将最终变换结果写回全局纹理。
+    // 因为输入频谱零频位于纹理中心 (N/2, N/2)，二维 IFFT 完成时需乘以棋盘格符号 (-1)^(x+y) 还原相位。
+    for (uint outputIndex = lane; outputIndex < size; outputIndex += IFFT_THREADS)
+    {
+        uint2 pixel = vertical ? uint2(lineIndex, outputIndex) : uint2(outputIndex, lineIndex);
+        float sign = vertical && ((pixel.x + pixel.y) & 1u) != 0u ? -1.0f : 1.0f;
+        _IfftOutput[pixel] = ifftValues[source][outputIndex] * sign;
+    }
+}
+
+// Kernel 4：横向（按行）一维 IFFT，每个线程组 group.x 处理第 x 行。
+[numthreads(IFFT_THREADS, 1, 1)]
+void CS_HorizontalIFFT(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+    TransformLine(group.x, lane.x, false);
+}
+
+// Kernel 5：纵向（按列）一维 IFFT，每个线程组 group.x 处理第 x 列并附加中心化符号修正。
+[numthreads(IFFT_THREADS, 1, 1)]
+void CS_VerticalIFFT(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+    TransformLine(group.x, lane.x, true);
+}
+
+// ============================================================================
+// 第五部分：空间贴图组装与时域 Jacobian 白沫 Kernel
+// ============================================================================
+
+// Kernel 6：由 IFFT 得到的空间位移与偏导场计算：
+//   1. 水平位移雅可比行列式 J（衡量海面微元面积变化，J 越小压缩越剧烈、越容易破碎起白沫）
+//   2. 带指数衰减与压缩累加的时域泡沫历史
+//   3. 考虑水平位移拉伸修正后的表面坡度，最终写入两张渲染贴图（两者的 A 通道均写入泡沫）
+[numthreads(8, 8, 1)]
+void CS_AssembleOceanMaps(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint)_Resolution))
+        return;
+
+    // 解包空间位移场与空间偏导场
+    float4 displacement = _SpatialDisplacementInput.Load(int3(id.xy, 0));
+    float4 derivatives = _SpatialDerivativesInput.Load(int3(id.xy, 0));
+    float2 horizontalDisplacement = displacement.rg; // 未缩放水平位移 (Dx, Dz)
+    float height = displacement.b;                   // 竖直波高 H
+    float2 heightSlope = derivatives.rg;             // 高度偏导 (∂H/∂x, ∂H/∂z)
+    float2 scaledHorizontalGradient = derivatives.ba * _WaveSharpness; // 缩放后的对角偏导 (λx·∂Dx/∂x, λz·∂Dz/∂z)
+
+    // Dx 与 Dz 来自同一速度势，因此混合交叉偏导满足 ∂Dx/∂z == ∂Dz/∂x
+    float mixed = displacement.a;
+    // 二维水平映射雅可比行列式：J = (1 + λx·∂Dx/∂x)(1 + λz·∂Dz/∂z) - λx·λz·(∂Dz/∂x)²
+    float jacobian = (1.0f + scaledHorizontalGradient.x) * (1.0f + scaledHorizontalGradient.y)
+        - _WaveSharpness.x * _WaveSharpness.y * mixed * mixed;
+    // Jacobian 越接近 0（或为负）表示波峰越剧烈挤压，按 _FoamBias 与 _FoamPower 提取压缩泡沫生成量
+    float compression = max(0.0f, _FoamBias - pow(saturate(jacobian), _FoamPower));
+
+    // 时域泡沫演化：上一帧泡沫按指数衰减，再叠加本帧波峰压缩新产生的泡沫
+    float previousFoam = _ResetFoam == 0 ? _FoamHistory[id.xy] : 0.0f;
+    float foam = saturate(previousFoam * exp(-_FoamDecayRate * _FoamStep)
+        + _FoamAdd * compression * _FoamStep);
+    _FoamHistory[id.xy] = foam;
+
+    // 施加尖峰度缩放后的水平位移，以及按水平伸缩修正后的真实切面坡度
+    float2 horizontal = horizontalDisplacement * _WaveSharpness;
+    float2 slope = heightSlope / (1.0f + abs(scaledHorizontalGradient));
+    // 位移图保留 A=foam 以兼容单层预览；坡度图同步写 A=foam，使主海面片元只需采坡度图即可同时拿到法线和泡沫
+    _DisplacementAndFoam[id.xy] = float4(horizontal.x, height, horizontal.y, foam);
+    _SlopeAndJacobian[id.xy] = float4(slope, jacobian, foam);
 }

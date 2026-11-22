@@ -1,0 +1,346 @@
+// ============================================================================
+// URP 四波段 FFT 海洋主渲染着色器（FFTOcean.shader）
+// 作用：配合 FFTOceanSurface 挂载的近密远疏径向网格，完成四尺度海面的最终着色：
+//   - 顶点阶段：按局部网格间距自适应选择 Mip 等级，叠加四层三维波浪位移并向地平线平滑衰减；
+//              同时预计算视空间深度与竖直环境球谐光照传给片元以节省逐像素算力。
+//   - 片元阶段：仅采样 4 次 _OceanSlope0..3 同时取得四层坡度与白沫；叠加相机深度接触泡沫、
+//              Beckmann/Smith 太阳高光、波峰次表面散射、粗糙度菲涅尔、天空+探针反射、主光阴影与远雾。
+// ============================================================================
+Shader "Water/FFT Ocean"
+{
+    Properties
+    {
+        // ==================== 水体颜色与天空反射色 ====================
+        _ScatterColor ("Body Scatter", Color) = (0.055, 0.43, 0.66, 1)       // 深水体内部散射基础色
+        _CrestColor ("Crest Scatter", Color) = (0.11, 0.74, 0.68, 1)         // 逆光波峰薄水层透射/散射亮青色
+        _FoamColor ("Foam", Color) = (0.91, 0.97, 1, 1)                      // 白沫与接触泡沫颜色
+        _HorizonColor ("Horizon", Color) = (0.58, 0.74, 0.88, 1)             // 地平线天空色与远雾目标色
+        _ZenithColor ("Reflected Sky Zenith", Color) = (0.035, 0.3, 0.68, 1) // 反射天空天顶深蓝色
+
+        // ==================== 次表面散射与光照强度 ====================
+        _CrestScatter ("Crest Scatter Strength", Range(0, 3)) = 0.46         // 波峰逆光透射散射强度
+        _ViewScatter ("View Scatter Strength", Range(0, 1)) = 0.62           // 俯视角度（近垂直视角）的水体散射权重
+        _LightScatter ("Lit Scatter Strength", Range(0, 1)) = 0.16           // 朝向太阳的迎光面水体散射权重
+        _AmbientScatter ("Ambient Scatter Strength", Range(0, 1)) = 0.28     // 环境球谐（SH）漫反射补光强度
+        _ReflectionStrength ("Environment Reflection", Range(0, 2)) = 1      // 天空与反射探针综合反射强度
+        _SunSpecular ("Sun Specular", Range(0, 2)) = 0.7                     // 太阳直接镜面高光强度
+
+        // ==================== 粗糙度与法线细节 ====================
+        _Roughness ("Surface Roughness", Range(0.04, 0.8)) = 0.19            // 清水表面基础微表面粗糙度
+        _FoamRoughness ("Foam Roughness", Range(0, 1)) = 0.34                // 泡沫覆盖区域额外增加的粗糙度
+        _NormalStrength ("Normal Strength", Range(0, 3)) = 1.25              // 波浪法线坡度整体缩放倍数
+        _NormalVariation ("Spatial Normal Variation", Range(0, 1)) = 0.4     // 远处打破周期平铺感的空间法线调制强度
+
+        // ==================== 泡沫与距离衰减 ====================
+        _FoamOpacity ("Whitecap Strength", Range(0, 2)) = 0.72               // 波峰 Jacobian 白沫不透明度缩放
+        _ContactFoam ("Contact Foam Strength", Range(0, 1)) = 0.8            // 物体入水线接触泡沫强度
+        _ContactWidth ("Contact Foam Depth", Range(0.05, 4)) = 1.2           // 接触泡沫过渡深度宽度（米）
+        _DetailDistance ("Normal Detail Distance", Float) = 280              // 法线细节随距离指数衰减的特征距离（米）
+        _FoamDistance ("Foam Distance", Float) = 250                         // 波浪白沫随距离指数衰减的特征距离（米）
+        _FogDistance ("Horizon Fog Distance", Float) = 420                   // 远海地平线雾化特征距离（米）
+
+        // ==================== 由 FFTOceanSurface 运行时通过 MaterialPropertyBlock 注入 ====================
+        [HideInInspector] _OceanDisplacement0 ("Displacement 0", 2D) = "black" {} // 第 0 层位移图（最大尺度涌浪）
+        [HideInInspector] _OceanDisplacement1 ("Displacement 1", 2D) = "black" {} // 第 1 层位移图（中大尺度波浪）
+        [HideInInspector] _OceanDisplacement2 ("Displacement 2", 2D) = "black" {} // 第 2 层位移图（中小尺度碎浪）
+        [HideInInspector] _OceanDisplacement3 ("Displacement 3", 2D) = "black" {} // 第 3 层位移图（高频细节涟漪）
+        [HideInInspector] _OceanSlope0 ("Slope 0", 2D) = "black" {}               // 第 0 层坡度与泡沫图（RG=坡度, A=泡沫）
+        [HideInInspector] _OceanSlope1 ("Slope 1", 2D) = "black" {}               // 第 1 层坡度与泡沫图
+        [HideInInspector] _OceanSlope2 ("Slope 2", 2D) = "black" {}               // 第 2 层坡度与泡沫图
+        [HideInInspector] _OceanSlope3 ("Slope 3", 2D) = "black" {}               // 第 3 层坡度与泡沫图
+        [HideInInspector] _BandTiling ("Band Tiling", Vector) = (0, 0, 0, 0)      // 四层 1 / lengthScale
+        [HideInInspector] _BandTexelOffset ("Band Texel Offset", Vector) = (0, 0, 0, 0) // 四层半纹素偏移 0.5 / resolution
+        [HideInInspector] _BandWeight ("Band Weight", Vector) = (0, 0, 0, 0)      // 四层叠加权重
+        [HideInInspector] _GridCenter ("Grid Center", Vector) = (0, 0, 0, 0)      // 径向网格跟随相机的世界中心
+    }
+
+    SubShader
+    {
+        // 排在 URP 拷贝不透明深度纹理（_CameraDepthTexture）之后渲染，确保片元可读取水下/航标深度计算接触泡沫
+        Tags { "RenderPipeline" = "UniversalPipeline" "Queue" = "Transparent-50" "RenderType" = "Transparent" }
+
+        Pass
+        {
+            Tags { "LightMode" = "UniversalForward" }
+            // 水面自身输出完全不透明颜色，开启深度写入以保证波浪前后遮挡正确
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vert
+            #pragma fragment Frag
+            // 支持 URP 主方向光阴影（含级联阴影与屏幕空间阴影）及软阴影
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
+            #define _SURFACE_TYPE_TRANSPARENT 1
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "FFTOceanAtmosphere.hlsl"
+
+            // 顶点阶段使用的 4 张位移贴图（共用同一个线性/三线性循环采样器）
+            TEXTURE2D(_OceanDisplacement0);
+            SAMPLER(sampler_OceanDisplacement0);
+            TEXTURE2D(_OceanDisplacement1);
+            TEXTURE2D(_OceanDisplacement2);
+            TEXTURE2D(_OceanDisplacement3);
+
+            // 片元阶段使用的 4 张坡度+泡沫贴图（共用同一个三线性循环采样器，片元海洋采样仅 4 次）
+            TEXTURE2D(_OceanSlope0);
+            SAMPLER(sampler_OceanSlope0);
+            TEXTURE2D(_OceanSlope1);
+            TEXTURE2D(_OceanSlope2);
+            TEXTURE2D(_OceanSlope3);
+
+            // 材质常量缓冲区（SRP Batcher 布局）
+            CBUFFER_START(UnityPerMaterial)
+                float4 _ScatterColor, _CrestColor, _FoamColor, _HorizonColor, _ZenithColor;
+                float4 _BandTiling, _BandTexelOffset, _BandWeight, _GridCenter;
+                float _CrestScatter, _ViewScatter, _LightScatter, _AmbientScatter;
+                float _ReflectionStrength, _SunSpecular, _Roughness, _FoamRoughness;
+                float _NormalStrength, _NormalVariation, _FoamOpacity, _ContactFoam, _ContactWidth;
+                float _DetailDistance, _FoamDistance, _FogDistance;
+            CBUFFER_END
+
+            // ==================== 语义化渲染常量 ====================
+            // 波浪细节衰减与地平线塑形常量
+            static const float2 kDisplacementFadeRange = float2(0.25, 0.95); // 位移衰减起止比例（相对相机远裁剪面）
+            static const float2 kNormalModFreqA = float2(0.12, 0.087);       // 打破远景平铺感的低频余弦波频率 A
+            static const float2 kNormalModFreqB = float2(-0.063, 0.14);      // 打破远景平铺感的低频余弦波频率 B（非正交）
+            static const float kNormalVariationDistance = 35.0;              // 法线空间调制随距离渐入的特征距离（米）
+            static const float kFogExponent = 1.45;                          // 指数雾幂次（>1 让近海通透、远海快速融入地平线）
+
+            // 菲涅尔、反射、散射与泡沫外观常量
+            static const float kWaterF0 = 0.02037;               // 空气-水界面垂直入射反射率 F0，对应折射率 1.33
+            static const float kFresnelRoughnessFade = 2.69;     // 粗糙度对菲涅尔掠射指数的衰减系数
+            static const float kFresnelRoughnessScale = 22.7;    // 粗糙度对菲涅尔掠射幅度的抑制系数
+            static const half kSkyProbeBlend = 0.32h;            // 程序化天空渐变与 URP 反射探针的混合比例
+            static const float kMaxSunSpecular = 8.0;            // 太阳高光峰值上限，防止 HDR 闪烁过曝
+            static const float kSunGrazingFade = 0.08;           // 太阳接近掠射地平线时的高光平滑淡出范围
+            static const float kMaxCrestHeight = 4.0;            // 参与波峰次表面散射的最大波高截断值（米）
+            static const float kScatterInShadow = 0.23;          // 阴影区保留的直射散射底亮比例
+            static const float kFoamInShadow = 0.27;             // 阴影区泡沫保留的环境亮度比例
+            static const float kFoamNeutralLight = 0.62;         // 泡沫受中性白光与太阳色影响的混合底值
+
+            // 顶点着色器输入结构体（对应 FFTOceanSurface.CreateGrid 生成的径向网格数据）
+            struct Attributes
+            {
+                float3 positionOS : POSITION; // 相对网格中心的局部水平坐标（Y = 0）
+                float2 sampling : TEXCOORD0;  // x = 该顶点处相邻网格的最大间距（米），用于选位移 Mip
+            };
+
+            // 顶点着色器传递到片元着色器的插值数据
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION; // 裁剪空间顶点坐标
+                float3 positionWS : TEXCOORD0;   // 施加波浪位移后的世界空间坐标
+                float2 restPosition : TEXCOORD1; // 未位移前的静止海面世界 XZ 坐标（用于采样法线与泡沫，确保相位稳定）
+                float crestHeight : TEXCOORD2;   // 主大浪波峰高度（仅取 Band 0/1 正高度，用于波峰透射散射）
+                float viewDepth : TEXCOORD3;     // 水面在相机视空间中的线性深度（顶点预计算以省片元矩阵乘法）
+                half3 ambientSH : TEXCOORD4;     // 竖直朝上方向的球谐环境光（顶点预计算以省逐像素 SH 求值）
+            };
+
+            // 根据未位移的世界 XZ 坐标和波段索引（0~3），计算对应频谱贴图的采样 UV。
+            float2 BandUV(float2 xz, int band)
+            {
+                return xz * _BandTiling[band] + _BandTexelOffset[band];
+            }
+
+            // 顶点着色器：将径向网格平移至相机下方，按局部顶点间距选取 Mip 采样四层位移并推动海面顶点。
+            Varyings Vert(Attributes input)
+            {
+                Varyings output;
+                // 静止海面世界位置（跟随相机水平中心移动）
+                float3 rest = _GridCenter.xyz + input.positionOS;
+                output.restPosition = rest.xz;
+
+                // 计算当前局部网格步长跨越了多少个频谱纹素（2 * _BandTexelOffset == 1 / resolution），
+                // 用 log2 自动选择位移 Mip 等级，滤除低于网格采样率的短波以消除远景闪烁
+                float4 cellsPerVertex = input.sampling.x * _BandTiling / max(2.0 * _BandTexelOffset, 1e-6);
+                float4 mip = log2(max(cellsPerVertex, 1.0));
+                float3 d0 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement0, sampler_OceanDisplacement0,
+                    BandUV(rest.xz, 0), mip.x).rgb;
+                float3 d1 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement1, sampler_OceanDisplacement0,
+                    BandUV(rest.xz, 1), mip.y).rgb;
+                float3 d2 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement2, sampler_OceanDisplacement0,
+                    BandUV(rest.xz, 2), mip.z).rgb;
+                float3 d3 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement3, sampler_OceanDisplacement0,
+                    BandUV(rest.xz, 3), mip.w).rgb;
+
+                // 远离相机靠近远裁剪面时平滑衰减几何位移，使海平线保持平整自然
+                float2 fadeRange = kDisplacementFadeRange * _ProjectionParams.z;
+                float displacementFade = 1.0 - smoothstep(fadeRange.x, fadeRange.y, length(input.positionOS.xz));
+                float3 offset = d0 * _BandWeight.x + d1 * _BandWeight.y + d2 * _BandWeight.z + d3 * _BandWeight.w;
+
+                output.positionWS = rest + offset * displacementFade;
+                output.positionCS = TransformWorldToHClip(output.positionWS);
+                output.viewDepth = -TransformWorldToView(output.positionWS).z;
+                output.ambientSH = SampleSH(half3(0, 1, 0));
+                // 仅用前两层大尺度波浪的正高度驱动波峰次表面透光
+                output.crestHeight = max(0.0, (d0.y * _BandWeight.x + d1.y * _BandWeight.y) * displacementFade);
+                return output;
+            }
+
+            // Beckmann 微表面法线分布函数 D(h)：描述水面细小微面朝向半程向量 h 的概率密度。
+            float Beckmann(float nDotH, float roughness)
+            {
+                float cos2 = max(nDotH * nDotH, 1e-4);
+                float r2 = roughness * roughness;
+                return exp((cos2 - 1.0) / (cos2 * r2)) / (PI * r2 * cos2 * cos2);
+            }
+
+            // Smith-Beckmann 阴影遮蔽辅助函数 Λ(θ)：使用经典有理多项式近似微表面自遮挡率。
+            float SmithLambda(float nDotDirection, float roughness)
+            {
+                float sinTheta = sqrt(max(1e-6, 1.0 - nDotDirection * nDotDirection));
+                float a = max(0.025, nDotDirection / (roughness * sinTheta));
+                float a2 = a * a;
+                return a < 1.6 ? (1.0 - 1.259 * a + 0.396 * a2) / (3.535 * a + 2.181 * a2) : 0.0;
+            }
+
+            // 考虑表面粗糙度软化的水面菲涅尔反射率（exponent 与 grazingScale 已按当前 roughness 预计算复用）。
+            float WaterFresnel(float cosine, float exponent, float grazingScale)
+            {
+                return kWaterF0 + pow(1.0 - saturate(cosine), exponent) * grazingScale;
+            }
+
+            // 片元阶段从四层海洋贴图采出的局部表面状态。
+            struct OceanSample
+            {
+                float2 slope; // 合成并经距离衰减后的世界空间 X/Z 表面坡度
+                float foam;   // 合成并经距离衰减后的波浪白沫强度（0 ~ 1）
+            };
+
+            // 采样四层 _OceanSlope0..3，一次同时获得各层坡度（RG）与波浪泡沫（A），
+            // 并施加远景低频空间调制与距离衰减，减少远处重复平铺感。
+            OceanSample SampleOceanSurface(float2 xz, float distanceWS)
+            {
+                // 每张坡度贴图已将白沫写入 Alpha 通道，因此片元只需 4 次采样即可同时拿坡度与白沫
+                float4 band0 = SAMPLE_TEXTURE2D(_OceanSlope0, sampler_OceanSlope0, BandUV(xz, 0)) * _BandWeight.x;
+                float4 band1 = SAMPLE_TEXTURE2D(_OceanSlope1, sampler_OceanSlope0, BandUV(xz, 1)) * _BandWeight.y;
+                float4 band2 = SAMPLE_TEXTURE2D(_OceanSlope2, sampler_OceanSlope0, BandUV(xz, 2)) * _BandWeight.z;
+                float4 band3 = SAMPLE_TEXTURE2D(_OceanSlope3, sampler_OceanSlope0, BandUV(xz, 3)) * _BandWeight.w;
+
+                float2 largeSlope = band0.rg + band1.rg; // 大尺度主波坡度
+                float2 fineSlope = band2.rg + band3.rg;  // 高频细节碎浪坡度
+                // 两组非正交余弦波在远处轻度调制大波坡度占比，弱化大面积海面的周期平铺感
+                float variation = 0.5 + 0.5 * cos(dot(xz, kNormalModFreqA)) * cos(dot(xz, kNormalModFreqB));
+                float fadeIn = 1.0 - exp(-distanceWS / kNormalVariationDistance);
+                float detailFade = exp(-distanceWS / max(1.0, _DetailDistance));
+
+                OceanSample surface;
+                surface.slope = lerp(largeSlope + fineSlope, fineSlope, variation * _NormalVariation * fadeIn)
+                    * (_NormalStrength * detailFade);
+                float waveFoam = band0.a + band1.a + band2.a + band3.a;
+                surface.foam = saturate(waveFoam * _FoamOpacity) * exp(-distanceWS / max(1.0, _FoamDistance));
+                return surface;
+            }
+
+            // 结合场景不透明深度与水面深度，在航标/岸边水线附近生成接触泡沫并与波浪白沫叠加。
+            float EvaluateContactFoam(float2 screenUV, float viewDepth, OceanSample surface)
+            {
+                // 读取水面后方不透明物体的线性视空间深度
+                float sceneDepth = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
+                // 深度差 depthGap 即当前像素处的水深（米）
+                float depthGap = sceneDepth - viewDepth;
+                // 过滤负深度与天空盒远裁剪面像素，仅在有效浅水交界带内平滑生成接触掩码
+                float contact = step(0.002, depthGap) * (1.0 - step(0.999 * _ProjectionParams.z, sceneDepth))
+                    * (1.0 - smoothstep(0.0, max(0.05, _ContactWidth), depthGap));
+                // 用波浪白沫与坡度细节扰动接触泡沫边缘，避免形成呆板的等宽白边
+                float foamDetail = saturate(surface.foam * 2.0 + length(surface.slope));
+                return saturate(surface.foam + contact * _ContactFoam * lerp(0.25, 1.0, foamDetail));
+            }
+
+            // 计算水体次表面散射颜色：包含逆光薄波峰透光、俯视深水体散射、迎光散射与环境球谐补光。
+            float3 EvaluateScatter(Varyings input, float3 normal, float3 view, Light sun,
+                float nv, float nl, float visibility)
+            {
+                // 视线与阳光反向越对齐（逆光观察波峰），透射散射越强烈
+                float backLight = saturate(dot(-view, sun.direction));
+                float backLightSquared = backLight * backLight;
+                // 面向背光侧的波峰斜面更容易透出内部青绿色散射光
+                float crestFacing = 0.5 - 0.5 * dot(normal, sun.direction);
+                float crest = min(input.crestHeight, kMaxCrestHeight) * backLightSquared * backLightSquared
+                    * crestFacing * crestFacing * _CrestScatter;
+                float bodyScatter = _ViewScatter * nv * nv + _LightScatter * nl;
+                float3 scatter = _CrestColor.rgb * crest + _ScatterColor.rgb * bodyScatter;
+                scatter *= sun.color * lerp(kScatterInShadow, 1.0, visibility);
+                return scatter + _ScatterColor.rgb * input.ambientSH * _AmbientScatter;
+            }
+
+            // 计算水面环境反射：将程序化天空渐变与 URP 反射探针（GlossyEnvironmentReflection）融合。
+            half3 EvaluateEnvironment(float3 normal, float3 view, float3 positionWS,
+                float2 screenUV, float roughnessRoot)
+            {
+                float3 reflected = reflect(-view, normal);
+                // 将反射向量抬升至地平线以上，避免陡峭波面反射出地平线以下的黑底
+                reflected.y = max(0.001, reflected.y);
+                reflected = normalize(reflected);
+                half3 sky = OceanSkyGradient(reflected, _HorizonColor.rgb, _ZenithColor.rgb);
+                half3 probe = GlossyEnvironmentReflection(reflected, positionWS, roughnessRoot, 1.0h, screenUV);
+                return lerp(sky, probe, kSkyProbeBlend) * _ReflectionStrength;
+            }
+
+            // 综合计算单像素的受光水体颜色与白沫合成：
+            // 能量守恒组合 (1 - F) * 散射 + F * 环境反射 + 太阳 Beckmann/Smith 高光，最后叠受光泡沫。
+            float3 EvaluateLitWater(Varyings input, float2 screenUV, float3 normal, float3 view, float foam)
+            {
+                // 获取主方向光（太阳）及其阴影衰减
+                Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
+                float nv = max(saturate(dot(normal, view)), 0.001);
+                float nl = saturate(dot(normal, sun.direction));
+                float visibility = sun.shadowAttenuation * sun.distanceAttenuation;
+
+                // 泡沫覆盖区表面更粗糙，同时预计算粗糙度相关的菲涅尔公共项供视线与半程向量复用
+                float roughness = clamp(_Roughness + foam * _FoamRoughness, 0.04, 1.0);
+                float roughnessRoot = sqrt(roughness);
+                float fresnelExponent = 5.0 * exp(-kFresnelRoughnessFade * roughness);
+                float grazingScale = (1.0 - kWaterF0) /
+                    (1.0 + kFresnelRoughnessScale * roughness * roughnessRoot);
+                float fresnel = WaterFresnel(nv, fresnelExponent, grazingScale);
+
+                // 水体内部散射
+                float3 scatter = EvaluateScatter(input, normal, view, sun, nv, nl, visibility);
+
+                // 太阳微表面直接镜面高光（Cook-Torrance 框架：F * D_Beckmann * G_Smith / (4 * nv)）
+                float3 halfVector = SafeNormalize(sun.direction + view);
+                float nh = saturate(dot(normal, halfVector));
+                float masking = rcp(1.0 + SmithLambda(nv, roughness) + SmithLambda(nl, roughness));
+                float sunFresnel = WaterFresnel(dot(halfVector, view), fresnelExponent, grazingScale);
+                float specular = sunFresnel * Beckmann(nh, roughness) * masking;
+                specular = min(kMaxSunSpecular, specular / max(4.0 * nv, 0.08));
+                specular *= smoothstep(0.0, kSunGrazingFade, nl) * _SunSpecular;
+
+                // 天空与反射探针环境反射
+                float3 environment = EvaluateEnvironment(normal, view, input.positionWS, screenUV, roughnessRoot);
+
+                // 合成水体颜色，再按泡沫覆盖率混入受光白沫
+                float3 water = (1.0 - fresnel) * scatter + fresnel * environment + sun.color * specular * visibility;
+                float3 litFoam = _FoamColor.rgb * lerp(kFoamInShadow, 1.0, nl * visibility)
+                    * lerp(kFoamNeutralLight, 1.0, sun.color);
+                return lerp(water, litFoam, foam);
+            }
+
+            // 片元着色器主入口：采样表面 -> 叠加接触泡沫 -> 重建法线 -> 合成光照 -> 应用地平线远雾。
+            half4 Frag(Varyings input) : SV_Target
+            {
+                // 当前水面片元到相机的世界距离（用于细节衰减、泡沫衰减与远雾）
+                float distanceWS = distance(input.positionWS, _WorldSpaceCameraPos);
+                // 归一化屏幕 UV（用于读取深度图和反射探针屏幕空间数据）
+                float2 screenUV = GetNormalizedScreenSpaceUV(input.positionCS);
+                OceanSample surface = SampleOceanSurface(input.restPosition, distanceWS);
+                float foam = EvaluateContactFoam(screenUV, input.viewDepth, surface);
+                // 由坡度 (∂H/∂x, ∂H/∂z) 重建单位世界法线 (-sx, 1, -sz)
+                float3 normal = normalize(float3(-surface.slope.x, 1.0, -surface.slope.y));
+                float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
+                float3 water = EvaluateLitWater(input, screenUV, normal, view, foam);
+
+                // 远景大气雾：加 1e-6 下界防止 pow(0, kFogExponent) 产生未定义行为，将海面平滑融入地平线
+                float fogDistance = max(distanceWS / max(1.0, _FogDistance), 1e-6);
+                float fog = 1.0 - exp(-pow(fogDistance, kFogExponent));
+                return half4(lerp(water, _HorizonColor.rgb, fog), 1.0);
+            }
+            ENDHLSL
+        }
+    }
+}

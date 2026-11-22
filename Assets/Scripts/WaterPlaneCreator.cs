@@ -3,14 +3,14 @@ using UnityEngine;
 [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
 public class WaterPlaneCreator : MonoBehaviour
 {
+    // size????????
+    [SerializeField, Min(1f)] private float size = 10f;
     private Mesh _waterMesh;
 
     private void Start()
     {
         // segment表示细分成100个边
         const int segments = 200;
-        // size表示平面具体大小
-        const float size = 10f;
         //row表示每个边长的顶点数
         int row = segments + 1;
         
