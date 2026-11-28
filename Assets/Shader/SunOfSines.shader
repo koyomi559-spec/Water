@@ -1,4 +1,4 @@
-﻿Shader "Water/SumOfSines"
+Shader "Water/SumOfSines"
 {
     Properties
     {

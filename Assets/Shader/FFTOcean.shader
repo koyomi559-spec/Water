@@ -102,25 +102,28 @@ Shader "Water/FFT Ocean"
                 float _DetailDistance, _FoamDistance, _FogDistance;
             CBUFFER_END
 
-            // ==================== 语义化渲染常量 ====================
-            // 波浪细节衰减与地平线塑形常量
-            static const float2 kDisplacementFadeRange = float2(0.25, 0.95); // 位移衰减起止比例（相对相机远裁剪面）
-            static const float2 kNormalModFreqA = float2(0.12, 0.087);       // 打破远景平铺感的低频余弦波频率 A
-            static const float2 kNormalModFreqB = float2(-0.063, 0.14);      // 打破远景平铺感的低频余弦波频率 B（非正交）
-            static const float kNormalVariationDistance = 35.0;              // 法线空间调制随距离渐入的特征距离（米）
-            static const float kFogExponent = 1.45;                          // 指数雾幂次（>1 让近海通透、远海快速融入地平线）
+            // ==================== 语义化渲染常量（按来源与可调性分类） ====================
 
-            // 菲涅尔、反射、散射与泡沫外观常量
-            static const float kWaterF0 = 0.02037;               // 空气-水界面垂直入射反射率 F0，对应折射率 1.33
-            static const float kFresnelRoughnessFade = 2.69;     // 粗糙度对菲涅尔掠射指数的衰减系数
-            static const float kFresnelRoughnessScale = 22.7;    // 粗糙度对菲涅尔掠射幅度的抑制系数
-            static const half kSkyProbeBlend = 0.32h;            // 程序化天空渐变与 URP 反射探针的混合比例
-            static const float kMaxSunSpecular = 8.0;            // 太阳高光峰值上限，防止 HDR 闪烁过曝
-            static const float kSunGrazingFade = 0.08;           // 太阳接近掠射地平线时的高光平滑淡出范围
-            static const float kMaxCrestHeight = 4.0;            // 参与波峰次表面散射的最大波高截断值（米）
-            static const float kScatterInShadow = 0.23;          // 阴影区保留的直射散射底亮比例
-            static const float kFoamInShadow = 0.27;             // 阴影区泡沫保留的环境亮度比例
-            static const float kFoamNeutralLight = 0.62;         // 泡沫受中性白光与太阳色影响的混合底值
+            // [1] 物理推导 / 论文拟合常量（理论内核，通常无需修改）
+            static const float kWaterF0 = 0.02037;               // 空气-水界面垂直入射反射率 F0 = ((1-1.333)/(1+1.333))^2
+            static const float kFresnelRoughnessFade = 2.69;     // Bruneton et al. (EG 2010) Eq.26：粗糙度对菲涅尔掠射指数的拟合衰减系数
+            static const float kFresnelRoughnessScale = 22.7;    // Bruneton et al. (EG 2010) Eq.26：粗糙度对菲涅尔掠射幅度的拟合抑制系数
+
+            // [2] 工程护栏与数值稳定常量（防 HDR 爆闪、远景网格抖动与掠射断层，仅在出现瑕疵时微调）
+            static const float2 kDisplacementFadeRange = float2(0.25, 0.95); // 位移衰减起止比例（相对相机远裁剪面），保持远海平线平整
+            static const float kMaxSunSpecular = 8.0;            // 太阳高光 HDR 峰值上限，防止低粗糙度下 Bloom/TAA 过曝闪烁
+            static const float kSunGrazingFade = 0.08;           // 太阳接近掠射地平线（N·L -> 0）时的高光平滑淡出范围
+
+            // [3] 美术经验 / 风格化手调常量（Look-dev 参数，可按项目波高、光照色温与场景风格自由调整）
+            static const float2 kNormalModFreqA = float2(0.12, 0.087);       // 去平铺低频余弦波频率 A（与 B 非正交且频率比互不整除）
+            static const float2 kNormalModFreqB = float2(-0.063, 0.14);      // 去平铺低频余弦波频率 B（用于在远处打散周期重复感）
+            static const float kNormalVariationDistance = 35.0;              // 法线空间去平铺调制随距离渐入的特征距离（米）
+            static const float kFogExponent = 1.45;                          // 远雾指数幂次（介于 EXP=1 与 EXP2=2 之间，兼顾近海通透与远海融合）
+            static const half kSkyProbeBlend = 0.32h;                        // 程序化天空渐变与 URP 反射探针的混合比例（建筑多可适当调高）
+            static const float kMaxCrestHeight = 4.0;                        // 参与波峰次表面散射的最大波高截断值（米，需与项目浪高匹配）
+            static const float kScatterInShadow = 0.23;                      // 阴影区保留的直射散射底亮比例（避免阴影区水体死黑）
+            static const float kFoamInShadow = 0.27;                         // 阴影区泡沫保留的环境亮度比例
+            static const float kFoamNeutralLight = 0.62;                     // 泡沫中性白光混合底值（防止强色温太阳下白沫过度偏色）
 
             // 顶点着色器输入结构体（对应 FFTOceanSurface.CreateGrid 生成的径向网格数据）
             struct Attributes
@@ -189,7 +192,8 @@ Shader "Water/FFT Ocean"
                 return exp((cos2 - 1.0) / (cos2 * r2)) / (PI * r2 * cos2 * cos2);
             }
 
-            // Smith-Beckmann 阴影遮蔽辅助函数 Λ(θ)：使用经典有理多项式近似微表面自遮挡率。
+            // Smith-Beckmann 阴影遮蔽辅助函数 Λ(θ)：使用 Walter et al. (EGSR 2007) 有理多项式近似微表面自遮挡率。
+            // 系数 1.6 / 1.259 / 0.396 / 3.535 / 2.181 均为论文拟合常量（近似含 erf 的精确解，误差 < 0.35%），勿随意修改。
             float SmithLambda(float nDotDirection, float roughness)
             {
                 float sinTheta = sqrt(max(1e-6, 1.0 - nDotDirection * nDotDirection));

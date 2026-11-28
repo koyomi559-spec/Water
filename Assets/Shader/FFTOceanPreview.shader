@@ -1,3 +1,4 @@
+
 // ============================================================================
 // 单层 FFT 海洋调试预览着色器（FFTOceanPreview.shader）
 // 作用：供单个 InitialSpectrumGenerator 直接绑定单层位移图与坡度图进行快速预览与回归验证
@@ -39,7 +40,7 @@ Shader "Water/FFT Ocean Preview"
             SAMPLER(sampler_DisplacementAndFoam);
             // 坡度/雅可比贴图及其采样器
             TEXTURE2D(_SlopeAndJacobian);
-            SAMPLER(sampler_SlopeAndJacobian);
+             SAMPLER(sampler_SlopeAndJacobian);
 
             // 材质常量缓冲区
             CBUFFER_START(UnityPerMaterial)

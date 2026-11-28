@@ -58,12 +58,12 @@ Material:
     m_Ints: []
     m_Floats:
     - _AmbientScatter: 0.28
-    - _ContactFoam: 0.8
-    - _ContactWidth: 1.2
+    - _ContactFoam: 0.289
+    - _ContactWidth: 0.46
     - _CrestScatter: 0.46
     - _DetailDistance: 280
     - _FoamDistance: 250
-    - _FoamOpacity: 0.72
+    - _FoamOpacity: 0.448
     - _FoamRoughness: 0.34
     - _FogDistance: 420
     - _LightScatter: 0.16
@@ -78,7 +78,7 @@ Material:
     - _BandTiling: {r: 0, g: 0, b: 0, a: 0}
     - _BandWeight: {r: 0, g: 0, b: 0, a: 0}
     - _CrestColor: {r: 0.10999996, g: 0.74, b: 0.68, a: 1}
-    - _FoamColor: {r: 0.91, g: 0.96999997, b: 1, a: 1}
+    - _FoamColor: {r: 1, g: 1, b: 1, a: 1}
     - _GridCenter: {r: 0, g: 0, b: 0, a: 0}
     - _HorizonColor: {r: 0.58, g: 0.74, b: 0.88, a: 1}
     - _ScatterColor: {r: 0.054999977, g: 0.42999998, b: 0.65999997, a: 1}

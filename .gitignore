@@ -3,8 +3,10 @@
 /[Oo]bj/
 /[Ll]ogs/
 /[Uu]ser[Ss]ettings/
+/[Mm]emory[Cc]aptures/
 /[Bb]uild/
 /[Bb]uilds/
+/Captures/
 
 /AgentTasks/
 /agent task/
@@ -12,11 +14,13 @@
 /.idea/
 /.vs/
 /.vscode/
+/.codex/
 
 *.csproj
 *.sln
 *.slnx
 *.suo
 *.user
+*.unityproj
 /.dsh-bundles/
 /.air-acp/

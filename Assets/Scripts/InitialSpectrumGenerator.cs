@@ -342,27 +342,40 @@ public class InitialSpectrumGenerator : MonoBehaviour
     }
 
     /// <summary>
-    /// 一次性查找并缓存 ComputeShader 中 6 个 Kernel 的索引及其线程组尺寸。
-    /// 若当前已缓存同一 Shader 资产则直接复用。
+    /// 每次生成频谱时刷新 Kernel 缓存，脚本热重载后 Shader 引用可能保留而 Kernel 数据会丢失。
     /// </summary>
     private bool CacheKernels()
     {
-        if (cachedShader == spectrumShader)
-            return true;
+        if (!TryCacheKernel("CS_InitializeSpectrum", out initialize) ||
+            !TryCacheKernel("CS_PackSpectrumConjugate", out packConjugate) ||
+            !TryCacheKernel("CS_UpdateAndPackSpectrum", out updateAndPack) ||
+            !TryCacheKernel("CS_HorizontalIFFT", out horizontalIfft) ||
+            !TryCacheKernel("CS_VerticalIFFT", out verticalIfft) ||
+            !TryCacheKernel("CS_AssembleOceanMaps", out assemble))
+            return false;
 
-        if (!spectrumShader.HasKernel("CS_UpdateAndPackSpectrum"))
+        cachedShader = spectrumShader;
+        return true;
+    }
+
+    private bool TryCacheKernel(string kernelName, out Kernel kernel)
+    {
+        kernel = default;
+        if (!spectrumShader.HasKernel(kernelName))
         {
-            Debug.LogError("The spectrum shader must contain CS_UpdateAndPackSpectrum.", this);
+            Debug.LogError($"The spectrum shader must contain {kernelName}.", this);
             return false;
         }
 
-        initialize = new Kernel(spectrumShader, "CS_InitializeSpectrum");
-        packConjugate = new Kernel(spectrumShader, "CS_PackSpectrumConjugate");
-        updateAndPack = new Kernel(spectrumShader, "CS_UpdateAndPackSpectrum");
-        horizontalIfft = new Kernel(spectrumShader, "CS_HorizontalIFFT");
-        verticalIfft = new Kernel(spectrumShader, "CS_VerticalIFFT");
-        assemble = new Kernel(spectrumShader, "CS_AssembleOceanMaps");
-        cachedShader = spectrumShader;
+        int index = spectrumShader.FindKernel(kernelName);
+        spectrumShader.GetKernelThreadGroupSizes(index, out uint x, out uint y, out uint z);
+        if (x == 0 || y == 0 || z == 0)
+        {
+            Debug.LogError($"Spectrum kernel {kernelName} has an invalid thread group size ({x}, {y}, {z}).", this);
+            return false;
+        }
+
+        kernel = new Kernel(index, (int)x, (int)y);
         return true;
     }
 
@@ -600,13 +613,12 @@ public class InitialSpectrumGenerator : MonoBehaviour
         /// <summary>该 Kernel 的 X/Y 维度每组线程数（例如 [numthreads(8, 8, 1)] 对应 8, 8）。</summary>
         private readonly int threadsX, threadsY;
 
-        /// <summary>查找 Kernel 索引并一次性缓存其线程组尺寸。</summary>
-        public Kernel(ComputeShader shader, string name)
+        /// <summary>保存已校验的 Kernel 索引和线程组尺寸。</summary>
+        public Kernel(int index, int threadsX, int threadsY)
         {
-            Index = shader.FindKernel(name);
-            shader.GetKernelThreadGroupSizes(Index, out uint x, out uint y, out _);
-            threadsX = (int)x;
-            threadsY = (int)y;
+            Index = index;
+            this.threadsX = threadsX;
+            this.threadsY = threadsY;
         }
 
         /// <summary>按向上取整的线程组数量，对 size × size 二维网格派发当前 Kernel。</summary>
