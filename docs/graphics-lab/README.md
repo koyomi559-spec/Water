@@ -6,11 +6,13 @@
 
 | 文档 | 职责 | 所属阶段 |
 | :--- | :--- | :--- |
+| [VISUAL_SPEC.md](../design-system/VISUAL_SPEC.md) | 写实海洋视觉硬约束、ToD 4 时段矩阵与 5 项体积云/天气预留接口契约 | Phase 2 视觉与接口定调 |
 | [SHADER_SPEC.md](./SHADER_SPEC.md) | `FFTOcean` 4 层架构实盘映射、预算护栏、隔离开关与 URP 辅助 Pass 决策 | `ta-shader-dev` 架构规格 |
 | [VISUAL_PRIORITY.md](./VISUAL_PRIORITY.md) | `FFTOcean` P0/P1/P2 视觉优先级清单、特性隔离开关与 Golden Visual Baseline 机位/时刻规格 | `ta-shader-dev` → `gpu-perf-lab` 交接契约 |
 | [PERF_BASELINE.md](./PERF_BASELINE.md) | `FFTOcean` 1080p Tier 2 独立 Build 性能基线、四波段 GPU 分段热点与保留门槛 | `gpu-perf-lab` 基线台账 |
-| [BACKLOG.md](../exec-plans/BACKLOG.md) | 从 `agent task/` 承接的 Track A（视觉/架构）与 Track B（单变量性能实验）待办防火墙 | `unity-game-workflow` 范围防火墙 |
-| [2026-11-28-phase1-setup.md](../handoffs/2026-11-28-phase1-setup.md) | Phase 1 接入基线、`agent task/` 映射与跨窗口交接单 | 阶段交接 |
+| [BACKLOG.md](../exec-plans/BACKLOG.md) | 从 `agent task/` 承接的 Phase A（写实海洋+预留接口）/ Phase B（体积云/ToD）/ Track B（性能实验）待办防火墙 | `unity-game-workflow` 范围防火墙 |
+| [2026-11-28-phase2-ocean-lookdev.md](../handoffs/2026-11-28-phase2-ocean-lookdev.md) | Phase 2 写实定调、Quick Lookdev（`81f5b4c`）与 Neon 交接单 | 最新阶段交接 |
+| [2026-11-28-phase1-setup.md](../handoffs/2026-11-28-phase1-setup.md) | Phase 1 接入基线、`agent task/` 映射与初始环境验收记录 | Phase 1 交接 |
 | [shader-perf-workflow-brief.md](../handoffs/shader-perf-workflow-brief.md) | 本工作流 7 项架构决策与工具链实况交接记录 | 架构背景 |
 
 ## 2. 按需子目录约定（暂不预建空目录）

@@ -2,8 +2,8 @@
 
 - **效果名称**：URP 四波段 FFT 海洋水面（`Water/FFT Ocean`）
 - **目标引擎 / 管线 / API**：Unity `2022.3.62f3c1` / URP `14.0.12` / Windows `D3D11`（`Linear` Color Space）
-- **核心场景与资产**：`Assets/Scenes/FFTOcean.unity`、`Assets/Shader/Water_FFTOcean.mat`、`Assets/Shader/Sky_FFTOcean.mat`
-- **视觉目标（一句话）**：通过四尺度 JONSWAP + TMA 频谱演化与二维 Stockham IFFT 生成近中远多尺度海浪位移、坡度法线与 Jacobian 泡沫，并在 URP 前向管线内融合 Beckmann/Smith 太阳高光、波峰次表面散射、天空与探针反射、主光阴影、接触泡沫及地平线远雾。
+- **核心场景与资产**：`Assets/Scenes/FFTOcean.unity`、`Assets/Shader/Water_FFTOcean.mat`、`Assets/Shader/Sky_FFTOcean.mat`、`Assets/Scenes/FFTOcean/GlobalVolumeProfile.asset`
+- **视觉目标（一句话）**：参照 [VISUAL_SPEC.md](../design-system/VISUAL_SPEC.md) 实现写实深海大洋与浅水透视效果（Quick Lookdev 基线 `81f5b4c` 已校准 ACES + 深海色板），并为后续接入 **Time of Day、天气系统与 URP 体积云** 预留 5 项零开销渲染接口。
 
 ---
 
@@ -36,8 +36,10 @@
   - 单波段权重隔离：`FFTOceanSurface` 的 `bandWeights`（`_BandWeight` 四维向量，可单独置 0）。
   - 模拟 vs 绘制隔离：`InitialSpectrumGenerator` 支持停止 Dispatch 调度而沿用最后一帧输出贴图继续绘制海面（已在历史 Tier 2 基准中验证）。
   - 分层视觉系数归零：`Water_FFTOcean.mat` 支持将 `_SunSpecular`、`_CrestScatter`、`_ReflectionStrength`、`_FoamOpacity`、`_ContactFoam` 独立归零。
-- **当前缺口（待补齐，已记入 `BACKLOG.md`）**：
-  - `FFTOcean.shader` 尚未接入 `_DEBUG_MODE`（法线 / 坡度 / 泡沫 / 散射 / 高光 / LOD 等可视化调试视图）与独立 `ShaderGUI`。
+- **当前缺口与 Phase A 预留接口（已记入 `BACKLOG.md`）**：
+  - `FFTOcean.shader` 尚未接入 `_DEBUG_MODE`（法线 / 坡度方差 / 泡沫 / 散射 / 高光 / 折射深度 / LOD）与 `ShaderGUI`；
+  - 尚未接入平铺白沫细节贴图、`_CameraOpaqueTexture` 浅水折射/吸收与 `_SlopeAndJacobian.b` LEAN/Toksvig 抗锯齿；
+  - **为体积云 / 天气 / ToD 预留的 5 项接口待落地**：① `FFTOceanAtmosphere.hlsl` 全局大气驱动与本地回退；② 可插拔反射源（`_SkyProbeBlend` 参数化 + 预留 `_PlanarReflectionTex`）；③ `SampleCloudTransmittance` 云影钩子；④ 动态阴影底亮/泡沫环境光适配 + `_RainRippleStrength` 钩子；⑤ `OceanSpectrumPreset`（ScriptableObject）天气平滑权重接口；
   - `InitialSpectrum.compute` 尚无按分辨率特化的 `groupshared` 宏切换（当前固定 32 KiB，部分移动 GPU 上限为 16 KiB）。
 
 ---
@@ -46,6 +48,6 @@
 
 - `UniversalForward`：已实现（`FFTOcean.shader`、`FFTOceanPreview.shader`）。
 - `ShadowCaster`：刻意省略（海面本身 `CastShadows=Off`，不向其他物体投射阴影）。
-- `DepthOnly` / `DepthNormals`：刻意省略（海面排在 `Transparent-50`，依赖 `ZWrite On` 自身深度遮挡与不透明阶段产出的 `_CameraDepthTexture` 计算接触泡沫；注意 `URP-HighFidelity-Renderer.asset` 开启了全屏 SSAO `Source: DepthNormals`，仅作用于不透明物体如航标）。
+- `DepthOnly` / `DepthNormals`：当前刻意省略（海面排在 `Queue="Transparent-50"`、`ZWrite On`，依赖不透明阶段产出的 `_CameraDepthTexture` 计算接触泡沫与浅水折射）。**未来体积云排序契约**：推荐体积云先于海面在天空/透明前阶段渲染并与大气雾同源融合；若将来采用海面之后后合成且需要海面深度，再按需补充轻量 `DepthOnly` Pass 或独立水深输出。
 - **静态审计实测（`shader_static_audit.py Assets/Shader`，2026-11-28）**：
   - `FFTOcean.shader`、`FFTOceanAtmosphere.hlsl`、`FFTOceanSky.shader`、`FFTOceanPreview.shader`、`Gerstner.shader`、`SunOfSines.shader`、`InitialSpectrum.compute` 全目录 **0 Error / 0 Warning**（`SunOfSines.shader` 历史 UTF-8 BOM 已移除；`InitialSpectrum.compute` `fxc cs_5_0` 6 个 Kernel 全过）。

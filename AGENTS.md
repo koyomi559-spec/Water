@@ -15,7 +15,7 @@
 - **核心代码地图**：
   - C# 计算与网格：`Assets/Scripts/FFTOceanSurface.cs`、`InitialSpectrumGenerator.cs`、`SpectrumScratchSet.cs`、`WaterPlaneCreator.cs`
   - Shader / Compute：`Assets/Shader/FFTOcean.shader`、`FFTOceanAtmosphere.hlsl`、`InitialSpectrum.compute`、`FFTOceanSky.shader`、`FFTOceanPreview.shader`、`Gerstner.shader`、`SunOfSines.shader`
-- **视觉黄金基准与当前阶段**：模式 A（`FFTOcean.unity` 固定机位 + `docs/graphics-lab/baselines/`，当前 `PENDING_CAPTURE`）｜当前处于：**Phase 1 收口 → 黄金基准冻结 / 架构切片**。
+- **视觉黄金基准与当前阶段**：模式 A（`FFTOcean.unity` 固定机位 + `docs/graphics-lab/baselines/`，当前 `PENDING_CAPTURE`）｜当前处于：**Phase 2 视觉规范定稿 → 交棒 Neon 进入 Phase 3 架构切片**。
 - **协作与提交策略**：`agent-union` MCP 优先（异常降级仓库黑板文件 + 短指令）；原子 Commit 策略：**每次提交前展示摘要确认（默认）**（`git push` 始终须显式确认）。
 
 ## 2. 技能叠加、多模型与双 Agent 资产隔离红线
@@ -41,17 +41,18 @@
 
 ## 4. 正式黑板与关键资料索引
 
-- 最新会话交接：`docs/handoffs/2026-11-28-phase1-setup.md`
-- 架构交接要点：`docs/handoffs/shader-perf-workflow-brief.md`
-- 图形实验室总览：`docs/graphics-lab/README.md`
+- 最新会话交接：`docs/handoffs/2026-11-28-phase2-ocean-lookdev.md`
+- 3D 海洋视觉规范：`docs/design-system/VISUAL_SPEC.md`
 - Shader 规格卡：`docs/graphics-lab/SHADER_SPEC.md`
 - 视觉优先级与 Golden Baseline：`docs/graphics-lab/VISUAL_PRIORITY.md`
 - Tier 2 GPU 性能基线台账：`docs/graphics-lab/PERF_BASELINE.md`
 - 工作流待办防火墙：`docs/exec-plans/BACKLOG.md`
+- 图形实验室总览：`docs/graphics-lab/README.md`
+- 历史接入与架构背景：`docs/handoffs/2026-11-28-phase1-setup.md`、`docs/handoffs/shader-perf-workflow-brief.md`
 - 历史参考（只读）：`agent task/FFTOcean 性能优化计划.md`、`agent task/FFTOcean 1080p 基线与 GPU 分段测量.md`、`agent task/FFTOcean 深度优化分析与建议.md`
 
 ## 5. 按角色接手必读与目录约定
 
-- **Antigravity 接手**：本文件 + `docs/handoffs/2026-11-28-phase1-setup.md` + `docs/graphics-lab/SHADER_SPEC.md` + `git status/diff` + `mcpforunity://editor/state`。
+- **Antigravity 接手**：本文件 + `docs/handoffs/2026-11-28-phase2-ocean-lookdev.md` + `docs/design-system/VISUAL_SPEC.md` + `docs/graphics-lab/SHADER_SPEC.md` + `git status/diff` + `mcpforunity://editor/state`。
 - **Codex 执行**：本文件 + `docs/exec-plans/active/CURRENT_TASK.md`（或 `DELTA_TASK.md`）+ 任务单引用的规格文件（返工必读 `REVIEW.md`）。
 - **目录约定（按需建，不预建空目录）**：`/Captures/`（临时抓帧/Diff）；`docs/graphics-lab/`（`README.md`、`SHADER_SPEC.md`、`VISUAL_PRIORITY.md`、`PERF_BASELINE.md`、按需建 `baselines/` 与 `experiments/`）；`docs/exec-plans/`（`BACKLOG.md`、按需建 `active/` 与 `completed/`）；`docs/handoffs/`；`agent task/`（只读归档）。

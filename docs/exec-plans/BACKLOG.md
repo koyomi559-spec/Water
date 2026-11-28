@@ -5,40 +5,50 @@
 
 ---
 
-## 一、工作流接入与基线收尾（Phase 1 / Gate 1 必清项）
+## 一、工作流接入与基线收尾（Phase 1 / 2 收口）
 
 - [x] **BL-001｜修复 `SunOfSines.shader` UTF-8 BOM**：已移除文件头 `EF BB BF`，`shader_static_audit.py Assets/Shader` 全目录达到 0 Error。
-- [ ] **BL-002｜冻结 Golden Visual Baseline（3 机位）**：待 `unityMCP` 连通后，在 `Assets/Scenes/FFTOcean.unity` 锁定 `CAM-01-CloseBuoy`、`CAM-02-MidSunPath`、`CAM-03-HorizonLOD` 与确定性探针时刻 `t`，正式抓图存至 `docs/graphics-lab/baselines/` 并更新 [VISUAL_PRIORITY.md](../graphics-lab/VISUAL_PRIORITY.md)。
-- [ ] **BL-003｜建立 `.asmdef` 与基础 EditMode / PlayMode 冒烟测试**：当前 `com.unity.test-framework` 已安装但 `Assets/` 尚无测试程序集与自动化回归用例。
+- [x] **BL-001b｜Quick Lookdev 首轮写实校准**：已切换 ACES + 抬高 Bloom 阈值 + 同步海天写实色板（Commit `81f5b4c`）。
+- [ ] **BL-002｜冻结 Golden Visual Baseline（3 机位）**：在海洋首轮 Shader 升级完成 Lookdev 矩阵验图后，锁定 `CAM-01-CloseBuoy`、`CAM-02-MidSunPath`、`CAM-03-HorizonLOD` 黄金截图至 `docs/graphics-lab/baselines/` 并更新 [VISUAL_PRIORITY.md](../graphics-lab/VISUAL_PRIORITY.md)。
+- [ ] **BL-003｜建立 `.asmdef` 与基础 EditMode / PlayMode 冒烟测试**：当前 `com.unity.test-framework` 已安装但 `Assets/` 尚无测试程序集与自动化回归用例（由 Neon 在 Phase 3 建立）。
 
 ---
 
-## 二、Track A：`ta-shader-dev`（视觉表现、Debug View、架构与稳定性）
+## 二、Track A：`ta-shader-dev` —— Phase A 写实海洋升级与体积云/ToD 接口预留
 
-> 以下条目涉及数学公式、渲染管线特性、C# 架构或视觉效果变更，**必须在 `ta-shader-dev` 下开发并通过 Lookdev 验收、重新冻结基线后，才可移交 `gpu-perf-lab` 测性能**。
+> 按用户定调：**先做写实海洋 + 预留 5 项接口，完成后再进入体积云/ToD 里程碑**。全部切片须符合 [VISUAL_SPEC.md](../design-system/VISUAL_SPEC.md) 并在 4 时段 Lookdev 矩阵下通过 `game_view` 验收。
 
-### P1（高价值视觉与稳定性）
-- [ ] **BL-A01｜`_SlopeAndJacobian.b` LEAN / Toksvig 远景高光抗锯齿**：利用当前未在 `FFTOcean.shader` 读取的 `.b` 通道存坡度二阶矩 $s_x^2 + s_z^2$，通过 Mip 均值与方差差值提升有效粗糙度，消除远海高光闪烁。
-- [ ] **BL-A02｜接入 `_CameraOpaqueTexture` 实现浅水折射与 Beer-Lambert 深度吸收**：配合深度防渗色校验，改善航标水线处生硬接缝。
-- [ ] **BL-A03｜修复 `Receive Shadows` 关键字与相机跟随/时间稳定性隐患**：
-  - `FFTOcean.shader` 补齐 `#pragma shader_feature_local_fragment _RECEIVE_SHADOWS_OFF`；
-  - `FFTOceanSurface.cs` 从 `LateUpdate` 迁至 `RenderPipelineManager.beginCameraRendering` 消除 1 帧滞后与 SceneView 脱离；
-  - `InitialSpectrumGenerator.cs` 采用 `double` 累加模拟时间、泡沫步长 `Mathf.Min(Time.deltaTime, 0.1f) * 60f` 钳制、校验 `Kernel.IsValid` 防热重载除零、运行期 RT 改 `[NonSerialized]`。
-- [ ] **BL-A04｜引入 `OceanSpectrumPreset`（ScriptableObject）**：将 `FFTOcean.unity` 4 个组件上重复的风场参数集中化，支持预设与插值。
-- [ ] **BL-A05｜补齐 `_DEBUG_MODE` 调试视图与 `ShaderGUI`**：支持法线 / 坡度 / 泡沫 / 散射 / 高光 / LOD 单视图检查。
+### P0（Phase A 必做核心切片）
+- [ ] **BL-A00｜`_DEBUG_MODE` 调试视图与 `ShaderGUI`**：增加 `[KeywordEnum(None, WorldNormal, SlopeVariance, FoamMask, ScatterSplit, Specular, RefractionDepth, BandLOD)]`（`shader_feature_local_fragment`）与分组 `ShaderGUI`。
+- [ ] **BL-A01｜`_SlopeAndJacobian.b` LEAN / Toksvig 远景高光抗锯齿 + 波峰斜率去 `abs`**：利用闲置 `.b` 通道存坡度二阶矩 $s_x^2 + s_z^2$ 推导次像素方差粗糙度，**彻底消除 Quick Lookdev 中暴露的远海地平线亮白反光带**；同步修正 `InitialSpectrum.compute` 波峰斜率 `abs` 偏钝问题。
+- [ ] **BL-A02｜平铺白沫细节贴图 + 接触泡沫颗粒感升级**：引入无缝泡沫网纹纹理做阈值腐蚀，替换当前均匀“白雾状”泡沫；保持航标水线接触过渡自然锐利。
+- [ ] **BL-A03｜接入 `_CameraOpaqueTexture` 实现浅水折射与 Beer-Lambert 深度吸收**：配合折射深度防渗色校验（需 Neon 在闸门 2 核验开启 URP `RequireOpaqueTexture`）。
+- [ ] **BL-A04｜落地 5 项体积云 / 天气 / ToD 预留接口**：
+  1. `FFTOceanAtmosphere.hlsl` 全局大气色/雾效接口（`_OCEAN_GLOBAL_ATMOSPHERE`）+ 本地材质回退；
+  2. 可插拔反射接口 `EvaluateOceanReflection`（暴露 `_SkyProbeBlend` + 预留 `_PlanarReflectionTex` / `_OCEAN_PLANAR_REFLECTION`）；
+  3. `SampleCloudTransmittance(positionWS)` 云影透射率钩子（`_OCEAN_CLOUD_SHADOW`，默认返回 `1.0h`）；
+  4. 动态阴影底亮/泡沫环境光自适应（替换写死 `kScatterInShadow`/`kFoamInShadow`/`kFoamNeutralLight`，防止黑夜白沫自发光）+ 预留 `_RainRippleStrength` 接口；
+  5. `Receive Shadows` 关键字修复（`_RECEIVE_SHADOWS_OFF`）、`FFTOceanSurface` 迁至 `beginCameraRendering`、`double` 模拟时钟、泡沫步长钳制与 `Kernel.IsValid` 防护。
 
-### P2（画质打磨与扩展能力）
-- [ ] **BL-A06｜波峰斜率修正去 `abs` + 平铺白沫细节纹理**：避免波峰法线偏钝，增强近景浪花颗粒感。
-- [ ] **BL-A07｜统一海面与天空盒大气参数**：通过全局颜色控制器同步 `_HorizonColor` / `_ZenithColor` 与太阳光晕。
-- [ ] **BL-A08｜按分辨率特化 `groupshared` 与移动端 `ARGBHalf` 回退**：突破 32 KiB 固定共享内存声明，兼容 16 KiB LDS 设备。
-- [ ] **BL-A09｜`AsyncGPUReadback` 低 Mip 浮力采样与水下视角支持**：驱动航标随浪摇摆及水下 Snell's Window。
-- [ ] **BL-A10｜整理学习示例目录与 `WaterPlaneCreator.cs`**：修复注释乱码/不一致、处理超 65535 顶点 `IndexFormat.UInt32` 与残留 `Debug.Log`。
+### P1 / P2（Phase A 延展与可维护性）
+- [ ] **BL-A05｜引入 `OceanSpectrumPreset`（ScriptableObject）**：集中管理 4 波段风场与泡沫参数，为后续天气系统平滑过渡（`BandWeights` + 预设混合）打底。
+- [ ] **BL-A06｜按分辨率特化 `groupshared` 与移动端 `ARGBHalf` 回退**：突破 32 KiB 固定共享内存声明，兼容 16 KiB LDS 设备。
+- [ ] **BL-A07｜`AsyncGPUReadback` 低 Mip 浮力采样与水下视角支持**：驱动航标随浪摇摆及水下 Snell's Window。
+- [ ] **BL-A08｜整理学习示例目录与 `WaterPlaneCreator.cs`**：修复注释乱码/不一致、处理超 65535 顶点 `IndexFormat.UInt32` 与残留 `Debug.Log`。
 
 ---
 
-## 三、Track B：`gpu-perf-lab`（纯 GPU/管线/几何单变量 A/B 性能优化）
+## 三、Phase B：体积云、Time of Day 与天气系统里程碑（海洋满意后启动）
 
-> **铁律**：以下每一项均须在 [PERF_BASELINE.md](../graphics-lab/PERF_BASELINE.md) 与冻结的 Golden Visual Baseline 基础上，建独立 `EXP-XXX-<slug>.md` 实验卡，**单变量**改动 + Tier 2 交替配对 A/B（≥3 组 × ≥240 有效帧）+ `image_diff_gate.py` L3 回归门禁，达标 `KEEP`、不达标 `REVERT`。
+- [ ] **BL-C01｜Time of Day 与全局大气控制器**：按太阳高度角驱动主光、天顶/地平线/雾色全局参数、动态 Sky ReflectionProbe 刷新与 4 时段校准。
+- [ ] **BL-C02｜URP 体积云 `ScriptableRendererFeature` + 云影投影**：接入大气云层并输出 `_CloudShadowMap` 对接海洋预留的 `SampleCloudTransmittance` 与反射接口。
+- [ ] **BL-C03｜天气状态机与动态雨滴涟漪**：晴 / 阴 / 雨 / 暴风平滑插值 `OceanSpectrumPreset`、海雾距离与近景 2 层雨滴涟漪法线扰动。
+
+---
+
+## 四、Track B：`gpu-perf-lab`（纯 GPU/管线/几何单变量 A/B 性能优化）
+
+> **铁律**：每项均须在冻结 Golden Visual Baseline 与基线台账后，建独立 `EXP-XXX-<slug>.md` 实验卡，**单变量**改动 + Tier 2 交替配对 A/B（≥3 组 × ≥240 有效帧）+ `image_diff_gate.py` L3 回归门禁，达标 `KEEP`、不达标 `REVERT`。
 > **已淘汰微观实验（勿重复）**：单波段 256 点专用 IFFT（`+0.0187 ms`，落入 A/A 波动 `0.0205 ms`）与单波段两级蝶形融合（`+0.0128 ms`，未达 `0.05 ms` 门槛），归档于 `agent task/`。
 
 ### P0（高收益候选）
