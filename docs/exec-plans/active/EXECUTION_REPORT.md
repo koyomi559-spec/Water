@@ -1,41 +1,33 @@
-# F001 Stage A 执行报告
+# F002 Stage A 执行报告
 
-## 状态
-
-- 任务轮次：Round 1 / 2
-- 交付状态：`READY_FOR_REVIEW`
-- Git 基线：`master @ 658883c`
-- 写令牌：交回 Antigravity（Neon），由 Stage B 执行编译屏障与全量验收。
+- 轮次：Round 1 / 2
+- 状态：`READY_FOR_REVIEW`
+- 工作区基线：`ae49df9`。默认 Shader 对照基线：`81f5b4c`。
+- 写令牌：交回 Antigravity（Neon），由 Stage B 完成 Unity 编译屏障、EditMode 测试和视觉验收。
 
 ## 改动清单
 
 | 文件 | 改动 |
 | --- | --- |
-| `Assets/Scripts/Water.Runtime.asmdef` | 建立 Runtime 边界，引用 URP Core 和 Universal Runtime。 |
-| `Assets/Editor/Water.Editor.asmdef` | 建立 Editor 边界，原位纳入既有的 `UnitySourceGeneratorProjectFix`。 |
-| `Assets/Tests/EditMode/Water.Tests.EditMode.asmdef` | 建立 Editor 平台测试程序集，引用 Runtime 和 Editor。 |
-| `Assets/Tests/PlayMode/Water.Tests.PlayMode.asmdef` | 建立 PlayMode 测试程序集，引用 Runtime 和 URP Universal Runtime。 |
-| `Assets/Scripts/AssemblyInfo.cs` | 向 Editor 和两个测试程序集开放内部成员。 |
-| `Assets/Scripts/InitialSpectrumGenerator.cs` | 双精度时钟、泡沫步长钳制、Kernel 有效性检查、暂停帧自动调度、固定时刻与固定预热步数的模拟。 |
-| `Assets/Scripts/FFTOceanSurface.cs` | 迁移至 SRP 的逐相机回调，SceneView 按当前相机跟随，过滤 Preview，新增 `RefreshSurfaceNow`。 |
-| `Assets/Scripts/Ocean/OceanLookdevProbe.cs` | 在 Editor 和 Development Build 提供静态及实例入口，按顺序推进海面的关联波段和同物体活动波段，重复引用只推进一次。 |
-| `Assets/Tests/EditMode/OceanFoundationEditModeTests.cs` | 测试风谱极值、Scratch 池引用计数及回收、16/32 位网格索引及释放、零步和多步预热的重复模拟。GPU 支持读回时逐字节比较两张输出纹理的 Mip 0。 |
-| `Assets/Tests/PlayMode/OceanFoundationPlayModeTests.cs` | 临时单波段测试多帧推进、暂停及恢复、有限且为正的网格包围盒尺寸、MPB 输出绑定与销毁后的资源退役。 |
+| `Assets/Shader/FFTOcean.shader` | 新增 `_DebugMode`、`_ReceiveShadows`、对应的片元本地关键字及 `UnityPerMaterial` 成员，绑定 `Water.Editor.FFTOceanShaderGUI`。七种视图均在片元阶段输出。折射深度与接触泡沫共用一次深度采样，`SlopeVariance` 为待 F003 接入真实 LEAN 方差的黑色占位。 |
+| `Assets/Editor/FFTOceanShaderGUI.cs` | 按任务单分组折叠，记忆展开状态，显示调试告警，并通过 `Additional Properties` 保留未来可视属性。普通属性使用 `ShaderProperty`，Advanced 默认关闭并提供 Render Queue。 `ValidateMaterial` 和多选编辑共用 `SyncKeywords`，以 `LocalKeyword` 逐材质同步。 |
+| `Assets/Tests/EditMode/OceanShaderGuiAndKeywordEditModeTests.cs` | 验证 Shader 加载、21 项既有可视属性、两项新增属性及其默认值和 8 个本地关键字。测试两个阴影设置下的全部调试模式，从冲突的关键字状态验证互斥，并验证返回 None 会清空调试关键字。测试材质在 `finally` 中释放。 |
+
+保留任务单规定的 ShaderLab 属性注解。自定义检视器直接绘制调试枚举和接收阴影开关。Unity 内置绘制器会根据属性名推导 `_DEBUGMODE_*` 与 `_RECEIVESHADOWS_OFF`，实际声明使用带下划线分隔的名称。自定义控件与同步方法共用枚举取整与阴影阈值，混合选择逐材质判定。取整后超出 0–7 的调试值回退到 None。[Unity 2022.3 属性绘制器源码](https://raw.githubusercontent.com/Unity-Technologies/UnityCsReference/2022.3/Editor/Mono/Inspector/MaterialPropertyDrawer.cs)
 
 ## Stage A 自查
 
-- `git diff --check` 通过。以开工前的工作树为基线，代码与文档变动均在白名单内。Unity 编辑器检测文件变动后自动导入产生 12 个配对的新增 `.meta`（含目录）。现有 `.meta` 和既有组件脚本 GUID 未变。Codex 未写入任何 `.meta`、场景、材质或 Shader，也未执行提交或推送。
-- 保留所有既有组件路径、全局命名空间、类型和序列化字段。Runtime 无未受保护的 `UnityEditor` 引用。预览材质的旧绑定入口继续使用。
-- `default(Kernel)` 的线程组尺寸为 0，因而无效。两个 IFFT kernel 在绑定和派发前检查，网格派发在计算线程组除法前检查。
-- 运行帧循环复用 Compute 参数 ID、纹理和 MPB，逐相机回调复用 Mesh 和绑定缓存。首次构建、网格参数变更及显式探针有分配。稳态 GC 字节数待 Stage B 采样。
-- 使用本机 Unity 2022.3.62f3c1、URP 14.0.12 和 NUnit 引用离线编译。Runtime 的 Editor 和 Windows Player 分支、Editor 工具、EditMode 源码以及 PlayMode 的 Editor 和 Player 分支均无 C# 编译错误。Runtime 只有 Inspector 注入字段的离线 `CS0649` 提示。离线编译不经过 Unity 的程序集导入器。
-- Neon 批准移除两个测试程序集的 `optionalUnityReferences`，解决旧字段与显式 TestRunner 引用重复的问题。已验证其余配置原样保留，包括 `UnityEngine.TestRunner`、`UnityEditor.TestRunner`、`overrideReferences`、`nunit.framework.dll` 和 `UNITY_INCLUDE_TESTS`。Unity 导入结果待 Stage B 编译屏障确认。
+- **静态审计通过。** 执行 `python C:\Users\33749\.gemini\config\skills\ta-shader-dev\scripts\shader_static_audit.py Assets/Shader --max-variants 128 --strict`，退出码 0。全目录 7 个文件，**0 Error / 0 Warning**，均无 UTF-8 BOM。主海洋 Shader 为 35 项属性、27 个 CBUFFER 成员、128 个理论变体。保留现有 URP 阴影 pragma。
+- **默认路径离线对比通过。** 使用本机 Unity 的 `D3DCompiler_47.dll`、项目 URP 14.0.12 源码和 D3D11 Shader Model 5 环境编译全部 128 个片元组合及 4 个顶点配置，均无编译诊断。默认 None、接收阴影开启时，8 个片元阴影组合及 4 个顶点配置的 DXBC 可执行指令块和输入输出签名均与 `81f5b4c` 逐字节一致。
+- **既有属性与顶点路径保持一致。** 21 项既有可视属性及 12 项隐藏属性的声明和默认值与 `81f5b4c` 一致。顶点结构、`Vert` 和插值器一致。源码仅有一处 `SampleSceneDepth` 调用。
+- **C# 离线编译通过。** 使用 Unity 2022.3.62f3c1 的 Roslyn、Unity 引用程序集和项目 NUnit 引用，按 C# 9 分别编译两个新增源文件。开启警告视为错误后，两次编译均通过。
+- **改动范围核对通过。** `git diff --check` 通过。工作区已有的任务单与 `feature_list.json` 修改已保留。此次改动限于三项源码及本报告。按 Git 状态核对资产红线，本轮无场景、Prefab、材质、原生资产、Compute、运行时 C# 或 `.meta` 变更，未执行提交或推送。
+
+Unity 导入、NUnit 测试实跑、Inspector 交互和 Game View 像素对比仍待 Stage B。
 
 ## Stage B 验收
 
-1. 检查 `git status --porcelain` 与 `git diff --check`。核对新增源文件及目录的 `.meta` 配对和现有资产的状态。
-2. 在编辑器处于 EditMode 时执行 `refresh_unity(mode="force", scope="all", compile="request", wait_for_ready=true)`。轮询 `mcpforunity://editor/state` 确认编译与域重载完成，再用 `read_console` 核对零 Error。
-3. 分别运行 `OceanFoundationEditModeTests` 和 `OceanFoundationPlayModeTests`，PlayMode 使用 `init_timeout=120000`。在带 Compute 的 Unity Editor 中执行可覆盖 `AssetDatabase` 加载。无对应 GPU 能力时记录 Ignore。核对默认网格 49,153 顶点、UInt16，256 × 256 网格 65,537 顶点、UInt32，以及每次清理后的纹理和 Mesh 生命周期。
-4. 打开 `Assets/Scenes/FFTOcean.unity` 后检查原组件引用，并验证移动 SceneView 时按该视图的 XZ 重定位，GameView 优先使用配置的 `viewCamera`，Preview 回调不修改包围盒与 MPB。此轮无需装配组件或保存场景。用 Profiler 核对稳定帧中海洋代码的 `GC.Alloc`。
-5. 可在 EditMode 对场景中的海面调用 `Water.Ocean.OceanLookdevProbe.SeekOceanTo(surface, 2.5d, 60)`，核对所有活动波段均满足 `SimulationTime == 2.5d`。时钟在启用或 `Generate()` 时归零。需要在 PlayMode 保持指定时刻时，调用前给波段设置 `PauseAutomaticSimulation = true`，结束后恢复原值。若通过程序直接修改频谱字段，沿用 `Generate()` 显式重建；Inspector 的 `OnValidate` 会标记重建。
-6. 退出 PlayMode 后确认资产状态，无意外改动后进入 F001 的 Neon 里程碑插审。正式编译屏障、测试实跑、相机走查和 Profiler 尚待 Stage B。
+1. 在 EditMode 检查 `git status` 和 `git diff --check`。执行 `refresh_unity(mode="force", scope="all", compile="request", wait_for_ready=true)`，轮询 `mcpforunity://editor/state`，待编译及域重载完成后用 `read_console` 确认零 Error 和 Shader Warning。核对两个新增 C# 文件与 Unity 自动生成的 `.meta` 配对。
+2. 运行 `OceanShaderGuiAndKeywordEditModeTests` 并核对结果。用临时材质打开 Inspector，检查分组、Advanced 默认折叠、调试警告、多选值及关键字同步。核对两项默认值为 `None` 与接收阴影开启。
+3. 使用 `FFTOcean.unity` 的 `CAM-02-MidSunPath` 与 F001 确定性探针，在相同场景、运行时代码、材质参数、光照、相机、分辨率、种子、模拟时刻和预热步数下，对照 `81f5b4c` 的 Shader 捕获 A/B Game View。逐像素比较默认 None、接收阴影开启的画面，期望差异为零。临时图写到 `Captures/F002/`。
+4. 检查 7 个调试输出。重点核对黑色 LEAN 占位、泡沫 RGB 的波浪／接触贡献／合成顺序、有效浅水灰度和天空／无效深度蓝黑色，以及 BandLOD 的细节／位移／泡沫衰减。用航标附近海面验证接收阴影切换，再恢复 None 和接收阴影开启，核对磁盘材质的 Git 状态。

@@ -1,0 +1,193 @@
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Water.Editor
+{
+    public sealed class FFTOceanShaderGUI : ShaderGUI
+    {
+        private const string ReceiveShadowsProperty = "_ReceiveShadows";
+        private const string DebugModeProperty = "_DebugMode";
+        private const string ReceiveShadowsOffKeyword = "_RECEIVE_SHADOWS_OFF";
+
+        private static readonly (string Title, string[] Properties)[] Groups =
+        {
+            ("Colors & Atmosphere", new[] { "_ScatterColor", "_CrestColor", "_FoamColor", "_HorizonColor", "_ZenithColor" }),
+            ("Lighting & Scatter", new[] { "_CrestScatter", "_ViewScatter", "_LightScatter", "_AmbientScatter",
+                "_ReflectionStrength", "_SunSpecular", ReceiveShadowsProperty }),
+            ("Roughness & Normals", new[] { "_Roughness", "_FoamRoughness", "_NormalStrength", "_NormalVariation" }),
+            ("Foam & Contact", new[] { "_FoamOpacity", "_ContactFoam", "_ContactWidth" }),
+            ("Distance & Horizon Fog", new[] { "_DetailDistance", "_FoamDistance", "_FogDistance" }),
+            ("Debug & Diagnostics", new[] { DebugModeProperty })
+        };
+        private static readonly HashSet<string> GroupedProperties = new HashSet<string>(
+            Groups.SelectMany(group => group.Properties));
+        private static readonly bool[] GroupExpanded = { true, true, true, true, true, true };
+        private static bool additionalExpanded = true;
+        private static bool advancedExpanded;
+
+        private static readonly (string Label, string Keyword)[] DebugModes =
+        {
+            ("None", null),
+            ("WorldNormal", "_DEBUG_MODE_WORLDNORMAL"),
+            ("SlopeVariance", "_DEBUG_MODE_SLOPEVARIANCE"),
+            ("FoamMask", "_DEBUG_MODE_FOAMMASK"),
+            ("ScatterSplit", "_DEBUG_MODE_SCATTERSPLIT"),
+            ("Specular", "_DEBUG_MODE_SPECULAR"),
+            ("RefractionDepth", "_DEBUG_MODE_REFRACTIONDEPTH"),
+            ("BandLOD", "_DEBUG_MODE_BANDLOD")
+        };
+        private static readonly string[] DebugModeLabels = DebugModes.Select(mode => mode.Label).ToArray();
+
+        public override void OnGUI(MaterialEditor materialEditor, MaterialProperty[] properties)
+        {
+            var targets = materialEditor.targets;
+            if (targets.OfType<Material>().Any(material =>
+                    material.HasProperty(DebugModeProperty) && GetDebugMode(material.GetFloat(DebugModeProperty)) != 0))
+            {
+                EditorGUILayout.HelpBox("A Debug View is active. Select None to restore normal ocean shading.",
+                    MessageType.Warning);
+            }
+
+            EditorGUI.BeginChangeCheck();
+            for (int i = 0; i < Groups.Length; i++)
+            {
+                var group = Groups[i];
+                GroupExpanded[i] = DrawFoldoutHeader(group.Title, GroupExpanded[i]);
+                if (!GroupExpanded[i])
+                {
+                    continue;
+                }
+
+                using (new EditorGUI.IndentLevelScope())
+                {
+                    foreach (string propertyName in group.Properties)
+                    {
+                        MaterialProperty property = FindProperty(propertyName, properties, propertyIsMandatory: false);
+                        if (property != null)
+                        {
+                            DrawProperty(materialEditor, property);
+                        }
+                    }
+                }
+            }
+
+            var additionalProperties = properties.Where(property => !GroupedProperties.Contains(property.name)
+                && (property.flags & MaterialProperty.PropFlags.HideInInspector) == 0);
+            if (additionalProperties.Any())
+            {
+                additionalExpanded = DrawFoldoutHeader("Additional Properties", additionalExpanded);
+                if (additionalExpanded)
+                {
+                    using (new EditorGUI.IndentLevelScope())
+                    {
+                        foreach (MaterialProperty property in additionalProperties)
+                        {
+                            DrawProperty(materialEditor, property);
+                        }
+                    }
+                }
+            }
+
+            advancedExpanded = DrawFoldoutHeader("Advanced", advancedExpanded);
+            if (advancedExpanded)
+            {
+                using (new EditorGUI.IndentLevelScope())
+                {
+                    materialEditor.RenderQueueField();
+                }
+            }
+
+            if (EditorGUI.EndChangeCheck())
+            {
+                foreach (Object target in targets)
+                {
+                    if (target is Material material)
+                    {
+                        SyncKeywords(material);
+                    }
+                }
+            }
+        }
+
+        public override void ValidateMaterial(Material material)
+        {
+            SyncKeywords(material);
+        }
+
+        public static void SyncKeywords(Material material)
+        {
+            LocalKeywordSpace keywordSpace = material.shader.keywordSpace;
+            bool shadowsOff = material.HasProperty(ReceiveShadowsProperty)
+                && material.GetFloat(ReceiveShadowsProperty) < 0.5f;
+            SetKeyword(material, keywordSpace, ReceiveShadowsOffKeyword, shadowsOff);
+
+            int debugMode = material.HasProperty(DebugModeProperty) ? GetDebugMode(material.GetFloat(DebugModeProperty)) : 0;
+            for (int i = 1; i < DebugModes.Length; i++)
+            {
+                SetKeyword(material, keywordSpace, DebugModes[i].Keyword, i == debugMode);
+            }
+        }
+
+        private static bool DrawFoldoutHeader(string title, bool expanded)
+        {
+            bool changed = GUI.changed;
+            expanded = EditorGUILayout.BeginFoldoutHeaderGroup(expanded, title);
+            EditorGUILayout.EndFoldoutHeaderGroup();
+            GUI.changed = changed;
+            return expanded;
+        }
+
+        private static void DrawProperty(MaterialEditor editor, MaterialProperty property)
+        {
+            if (property.name != DebugModeProperty && property.name != ReceiveShadowsProperty)
+            {
+                editor.ShaderProperty(property, new GUIContent(property.displayName));
+                return;
+            }
+
+            // The built-in drawers derive keyword names from the property names.
+            // Use the same value mapping as SyncKeywords and let it set the declared keywords.
+            Rect position = EditorGUILayout.GetControlRect();
+            MaterialEditor.BeginProperty(position, property);
+            bool wasMixed = EditorGUI.showMixedValue;
+            EditorGUI.showMixedValue = property.hasMixedValue;
+            EditorGUI.BeginChangeCheck();
+            float value;
+            if (property.name == DebugModeProperty)
+            {
+                value = EditorGUI.Popup(position, property.displayName, GetDebugMode(property.floatValue), DebugModeLabels);
+            }
+            else
+            {
+                bool receiveShadows = EditorGUI.Toggle(position, property.displayName, property.floatValue >= 0.5f);
+                value = receiveShadows ? 1f : 0f;
+            }
+
+            if (EditorGUI.EndChangeCheck())
+            {
+                property.floatValue = value;
+            }
+
+            EditorGUI.showMixedValue = wasMixed;
+            MaterialEditor.EndProperty();
+        }
+
+        private static int GetDebugMode(float value)
+        {
+            int mode = Mathf.RoundToInt(value);
+            return mode >= 0 && mode < DebugModes.Length ? mode : 0;
+        }
+
+        private static void SetKeyword(Material material, LocalKeywordSpace keywordSpace, string name, bool enabled)
+        {
+            LocalKeyword keyword = keywordSpace.FindKeyword(name);
+            if (keyword.isValid)
+            {
+                material.SetKeyword(in keyword, enabled);
+            }
+        }
+    }
+}

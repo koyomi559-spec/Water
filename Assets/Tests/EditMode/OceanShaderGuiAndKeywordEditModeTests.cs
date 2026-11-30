@@ -1,0 +1,115 @@
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Water.Editor;
+
+public sealed class OceanShaderGuiAndKeywordEditModeTests
+{
+    private const string ReceiveShadowsOffKeyword = "_RECEIVE_SHADOWS_OFF";
+    private static readonly string[] DebugKeywords =
+    {
+        "_DEBUG_MODE_WORLDNORMAL",
+        "_DEBUG_MODE_SLOPEVARIANCE",
+        "_DEBUG_MODE_FOAMMASK",
+        "_DEBUG_MODE_SCATTERSPLIT",
+        "_DEBUG_MODE_SPECULAR",
+        "_DEBUG_MODE_REFRACTIONDEPTH",
+        "_DEBUG_MODE_BANDLOD"
+    };
+
+    [Test]
+    public void FFTOceanShader_ExistsAndPreservesCoreProperties()
+    {
+        string[] propertyNames =
+        {
+            "_ScatterColor", "_CrestColor", "_FoamColor", "_HorizonColor", "_ZenithColor",
+            "_CrestScatter", "_ViewScatter", "_LightScatter", "_AmbientScatter", "_ReflectionStrength", "_SunSpecular",
+            "_Roughness", "_FoamRoughness", "_NormalStrength", "_NormalVariation",
+            "_FoamOpacity", "_ContactFoam", "_ContactWidth", "_DetailDistance", "_FoamDistance", "_FogDistance",
+            "_ReceiveShadows", "_DebugMode"
+        };
+
+        var material = new Material(FindOceanShader());
+        try
+        {
+            foreach (string propertyName in propertyNames)
+            {
+                Assert.That(material.HasProperty(propertyName), Is.True, propertyName);
+            }
+
+            Assert.That(material.GetFloat("_ReceiveShadows"), Is.EqualTo(1f));
+            Assert.That(material.GetFloat("_DebugMode"), Is.Zero);
+        }
+        finally
+        {
+            Object.DestroyImmediate(material);
+        }
+    }
+
+    [Test]
+    public void FFTOceanShader_KeywordSpace_ContainsReceiveShadowsAndAllDebugModes()
+    {
+        LocalKeywordSpace keywordSpace = FindOceanShader().keywordSpace;
+        AssertLocalKeyword(keywordSpace, ReceiveShadowsOffKeyword);
+        foreach (string name in DebugKeywords)
+        {
+            AssertLocalKeyword(keywordSpace, name);
+        }
+    }
+
+    [TestCase(0f)]
+    [TestCase(1f)]
+    public void FFTOceanShaderGUI_ValidateMaterial_SyncsReceiveShadowsAndExclusiveDebugKeywords(float receiveShadows)
+    {
+        var shader = FindOceanShader();
+        var material = new Material(shader);
+        try
+        {
+            var gui = new FFTOceanShaderGUI();
+            LocalKeywordSpace keywordSpace = shader.keywordSpace;
+            LocalKeyword shadowsOff = AssertLocalKeyword(keywordSpace, ReceiveShadowsOffKeyword);
+            var debugKeywords = new LocalKeyword[DebugKeywords.Length];
+            bool expectShadowsOff = receiveShadows == 0f;
+            material.SetKeyword(in shadowsOff, !expectShadowsOff);
+            material.SetFloat("_ReceiveShadows", receiveShadows);
+            for (int i = 0; i < debugKeywords.Length; i++)
+            {
+                debugKeywords[i] = AssertLocalKeyword(keywordSpace, DebugKeywords[i]);
+                material.SetKeyword(in debugKeywords[i], true);
+            }
+
+            // Start with conflicting debug keywords and end at None to check both cleanup paths.
+            for (int mode = debugKeywords.Length; mode >= 0; mode--)
+            {
+                material.SetFloat("_DebugMode", mode);
+                gui.ValidateMaterial(material);
+
+                Assert.That(material.IsKeywordEnabled(in shadowsOff), Is.EqualTo(expectShadowsOff));
+                for (int i = 0; i < debugKeywords.Length; i++)
+                {
+                    Assert.That(material.IsKeywordEnabled(in debugKeywords[i]), Is.EqualTo(mode == i + 1),
+                        $"Debug mode {mode}, keyword {DebugKeywords[i]}");
+                }
+            }
+        }
+        finally
+        {
+            Object.DestroyImmediate(material);
+        }
+    }
+
+    private static Shader FindOceanShader()
+    {
+        Shader shader = Shader.Find("Water/FFT Ocean");
+        Assert.That(shader, Is.Not.Null);
+        return shader;
+    }
+
+    private static LocalKeyword AssertLocalKeyword(LocalKeywordSpace keywordSpace, string name)
+    {
+        LocalKeyword keyword = keywordSpace.FindKeyword(name);
+        Assert.That(keyword.isValid, Is.True, name);
+        Assert.That(keyword.isOverridable, Is.False, name);
+        return keyword;
+    }
+}
