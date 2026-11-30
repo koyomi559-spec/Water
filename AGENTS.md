@@ -15,7 +15,7 @@
 - **核心代码地图**：
   - C# 计算与网格：`Assets/Scripts/FFTOceanSurface.cs`、`InitialSpectrumGenerator.cs`、`SpectrumScratchSet.cs`、`WaterPlaneCreator.cs`
   - Shader / Compute：`Assets/Shader/FFTOcean.shader`、`FFTOceanAtmosphere.hlsl`、`InitialSpectrum.compute`、`FFTOceanSky.shader`、`FFTOceanPreview.shader`、`Gerstner.shader`、`SunOfSines.shader`
-- **视觉黄金基准与当前阶段**：模式 A（`FFTOcean.unity` 固定机位 + `docs/graphics-lab/baselines/`，当前 `PENDING_CAPTURE`）｜当前处于：**Phase 2 视觉规范定稿 → 交棒 Neon 进入 Phase 3 架构切片**。
+- **视觉黄金基准与当前阶段**：模式 A（`FFTOcean.unity` 固定机位 + `docs/graphics-lab/baselines/`，当前 `PENDING_CAPTURE`）｜当前处于：**Phase 4 推进中（`F001 ~ F004` 已提交，`F005` 待闸门 2 确认提交 → 剩余 `F006` / `F007`）**。
 - **协作与提交策略**：`agent-union` MCP 优先（异常降级仓库黑板文件 + 短指令）；原子 Commit 策略：**每次提交前展示摘要确认（默认）**（`git push` 始终须显式确认）。
 
 ## 2. 技能叠加、多模型与双 Agent 资产隔离红线
@@ -41,7 +41,9 @@
 
 ## 4. 正式黑板与关键资料索引
 
-- 最新会话交接：`docs/handoffs/2026-11-28-phase2-ocean-lookdev.md`
+- 最新会话交接：`docs/handoffs/2026-12-01-phase4-f005-handoff.md`
+- 架构与 URP API 契约：`ARCHITECTURE.md`、`docs/design-docs/URP_14_API_CONTRACTS.md`
+- 切片清单与当前验收：`docs/exec-plans/active/feature_list.json`、`docs/exec-plans/active/REVIEW.md`
 - 3D 海洋视觉规范：`docs/design-system/VISUAL_SPEC.md`
 - Shader 规格卡：`docs/graphics-lab/SHADER_SPEC.md`
 - 视觉优先级与 Golden Baseline：`docs/graphics-lab/VISUAL_PRIORITY.md`
@@ -53,6 +55,6 @@
 
 ## 5. 按角色接手必读与目录约定
 
-- **Antigravity 接手**：本文件 + `docs/handoffs/2026-11-28-phase2-ocean-lookdev.md` + `docs/design-system/VISUAL_SPEC.md` + `docs/graphics-lab/SHADER_SPEC.md` + `git status/diff` + `mcpforunity://editor/state`。
+- **Antigravity 接手**：本文件 + `docs/handoffs/2026-12-01-phase4-f005-handoff.md` + `ARCHITECTURE.md` + `docs/design-docs/URP_14_API_CONTRACTS.md` + `docs/exec-plans/active/feature_list.json` + `git status/diff` + `mcpforunity://editor/state`。
 - **Codex 执行**：本文件 + `docs/exec-plans/active/CURRENT_TASK.md`（或 `DELTA_TASK.md`）+ 任务单引用的规格文件（返工必读 `REVIEW.md`）。
 - **目录约定（按需建，不预建空目录）**：`/Captures/`（临时抓帧/Diff）；`docs/graphics-lab/`（`README.md`、`SHADER_SPEC.md`、`VISUAL_PRIORITY.md`、`PERF_BASELINE.md`、按需建 `baselines/` 与 `experiments/`）；`docs/exec-plans/`（`BACKLOG.md`、按需建 `active/` 与 `completed/`）；`docs/handoffs/`；`agent task/`（只读归档）。

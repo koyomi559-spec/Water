@@ -12,8 +12,10 @@ namespace Water.Editor
         private const string DebugModeProperty = "_DebugMode";
         private const string UseFoamDetailProperty = "_UseFoamDetail";
         private const string FoamDetailTextureProperty = "_FoamDetailTex";
+        private const string UseRefractionProperty = "_UseRefraction";
         private const string ReceiveShadowsOffKeyword = "_RECEIVE_SHADOWS_OFF";
         private const string FoamDetailKeyword = "_OCEAN_FOAM_DETAIL";
+        private const string RefractionKeyword = "_OCEAN_REFRACTION";
 
         private static readonly (string Title, string[] Properties)[] Groups =
         {
@@ -25,12 +27,14 @@ namespace Water.Editor
             ("Foam & Contact", new[] { "_FoamOpacity", "_ContactFoam", "_ContactWidth", UseFoamDetailProperty,
                 FoamDetailTextureProperty, "_FoamDetailTiling", "_FoamDetailStrength", "_FoamEdgeSoftness",
                 "_FoamFlowSpeed" }),
+            ("Shallow Refraction", new[] { UseRefractionProperty, "_RefractionStrength", "_RefractionDepthScale",
+                "_RefractionAbsorption" }),
             ("Distance & Horizon Fog", new[] { "_DetailDistance", "_FoamDistance", "_FogDistance" }),
             ("Debug & Diagnostics", new[] { DebugModeProperty })
         };
         private static readonly HashSet<string> GroupedProperties = new HashSet<string>(
             Groups.SelectMany(group => group.Properties));
-        private static readonly bool[] GroupExpanded = { true, true, true, true, true, true };
+        private static readonly bool[] GroupExpanded = { true, true, true, true, true, true, true };
         private static bool additionalExpanded = true;
         private static bool advancedExpanded;
 
@@ -139,6 +143,10 @@ namespace Water.Editor
                 && material.GetFloat(UseFoamDetailProperty) >= 0.5f;
             SetKeyword(material, keywordSpace, FoamDetailKeyword, useFoamDetail);
 
+            bool useRefraction = material.HasProperty(UseRefractionProperty)
+                && material.GetFloat(UseRefractionProperty) >= 0.5f;
+            SetKeyword(material, keywordSpace, RefractionKeyword, useRefraction);
+
             int debugMode = material.HasProperty(DebugModeProperty) ? GetDebugMode(material.GetFloat(DebugModeProperty)) : 0;
             for (int i = 1; i < DebugModes.Length; i++)
             {
@@ -164,7 +172,7 @@ namespace Water.Editor
             }
 
             if (property.name != DebugModeProperty && property.name != ReceiveShadowsProperty
-                && property.name != UseFoamDetailProperty)
+                && property.name != UseFoamDetailProperty && property.name != UseRefractionProperty)
             {
                 editor.ShaderProperty(property, new GUIContent(property.displayName));
                 return;

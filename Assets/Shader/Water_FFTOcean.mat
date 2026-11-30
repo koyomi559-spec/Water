@@ -13,6 +13,7 @@ Material:
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords:
   - _OCEAN_FOAM_DETAIL
+  - _OCEAN_REFRACTION
   m_InvalidKeywords:
   - _DEBUGMODE_NONE
   m_LightmapFlags: 4
@@ -82,9 +83,12 @@ Material:
     - _NormalVariation: 0.45
     - _ReceiveShadows: 1
     - _ReflectionStrength: 1.05
+    - _RefractionDepthScale: 4.5
+    - _RefractionStrength: 0.035
     - _Roughness: 0.135
     - _SunSpecular: 1.05
     - _UseFoamDetail: 1
+    - _UseRefraction: 1
     - _VarianceRoughnessStrength: 0.28
     - _ViewScatter: 0.44
     m_Colors:
@@ -95,6 +99,7 @@ Material:
     - _FoamColor: {r: 0.92, g: 0.96, b: 0.99, a: 1}
     - _GridCenter: {r: 0, g: 0, b: 0, a: 0}
     - _HorizonColor: {r: 0.54, g: 0.67, b: 0.78, a: 1}
+    - _RefractionAbsorption: {r: 0.42, g: 0.16, b: 0.08, a: 1}
     - _ScatterColor: {r: 0.022, g: 0.175, b: 0.285, a: 1}
     - _ZenithColor: {r: 0.035, g: 0.15, b: 0.36, a: 1}
   m_BuildTextureStacks: []

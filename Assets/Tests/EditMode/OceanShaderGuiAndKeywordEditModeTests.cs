@@ -7,6 +7,7 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
 {
     private const string ReceiveShadowsOffKeyword = "_RECEIVE_SHADOWS_OFF";
     private const string FoamDetailKeyword = "_OCEAN_FOAM_DETAIL";
+    private const string RefractionKeyword = "_OCEAN_REFRACTION";
     private static readonly string[] DebugKeywords =
     {
         "_DEBUG_MODE_WORLDNORMAL",
@@ -28,7 +29,8 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
             "_Roughness", "_FoamRoughness", "_VarianceRoughnessStrength", "_NormalStrength", "_NormalVariation",
             "_FoamOpacity", "_ContactFoam", "_ContactWidth", "_DetailDistance", "_FoamDistance", "_FogDistance",
             "_ReceiveShadows", "_DebugMode", "_UseFoamDetail", "_FoamDetailTex", "_FoamDetailTiling",
-            "_FoamDetailStrength", "_FoamEdgeSoftness", "_FoamFlowSpeed"
+            "_FoamDetailStrength", "_FoamEdgeSoftness", "_FoamFlowSpeed",
+            "_UseRefraction", "_RefractionStrength", "_RefractionDepthScale", "_RefractionAbsorption"
         };
 
         var material = new Material(FindOceanShader());
@@ -43,6 +45,15 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
             Assert.That(material.GetFloat("_VarianceRoughnessStrength"), Is.EqualTo(1f));
             Assert.That(material.GetFloat("_DebugMode"), Is.Zero);
             Assert.That(material.GetFloat("_UseFoamDetail"), Is.Zero);
+            Assert.That(material.GetFloat("_UseRefraction"), Is.Zero);
+            Assert.That(material.GetFloat("_RefractionStrength"), Is.EqualTo(0.035f).Within(1e-6f));
+            Assert.That(material.GetFloat("_RefractionDepthScale"), Is.EqualTo(4.5f));
+
+            Color absorption = material.GetColor("_RefractionAbsorption");
+            Assert.That(absorption.r, Is.EqualTo(0.42f).Within(1e-6f));
+            Assert.That(absorption.g, Is.EqualTo(0.16f).Within(1e-6f));
+            Assert.That(absorption.b, Is.EqualTo(0.08f).Within(1e-6f));
+            Assert.That(absorption.a, Is.EqualTo(1f));
         }
         finally
         {
@@ -116,6 +127,29 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
             material.SetKeyword(in keyword, !enabled);
             material.SetFloat("_UseFoamDetail", value);
             FFTOceanShaderGUI.SyncKeywords(material);
+            Assert.That(material.IsKeywordEnabled(in keyword), Is.EqualTo(enabled));
+        }
+        finally
+        {
+            Object.DestroyImmediate(material);
+        }
+    }
+
+    [TestCase(0f, false)]
+    [TestCase(0.49f, false)]
+    [TestCase(0.5f, true)]
+    [TestCase(1f, true)]
+    public void FFTOceanShaderGUI_SyncKeywords_SyncsLocalRefractionKeyword(float value, bool enabled)
+    {
+        Shader shader = FindOceanShader();
+        LocalKeyword keyword = AssertLocalKeyword(shader.keywordSpace, RefractionKeyword);
+        var material = new Material(shader);
+        try
+        {
+            material.SetKeyword(in keyword, !enabled);
+            material.SetFloat("_UseRefraction", value);
+            FFTOceanShaderGUI.SyncKeywords(material);
+
             Assert.That(material.IsKeywordEnabled(in keyword), Is.EqualTo(enabled));
         }
         finally

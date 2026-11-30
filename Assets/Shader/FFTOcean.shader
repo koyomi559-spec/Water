@@ -44,6 +44,12 @@ Shader "Water/FFT Ocean"
         _FoamDetailStrength ("Foam Detail Erosion", Range(0, 1)) = 0.72
         _FoamEdgeSoftness ("Foam Edge Softness", Range(0.02, 0.5)) = 0.18
         _FoamFlowSpeed ("Foam Drift Speed", Range(0, 0.2)) = 0.03
+
+        [Toggle(_OCEAN_REFRACTION)] _UseRefraction ("Enable Shallow Refraction", Float) = 0
+        _RefractionStrength ("Refraction Distortion", Range(0, 0.15)) = 0.035
+        _RefractionDepthScale ("Refraction Clarity Depth (m)", Range(0.2, 20)) = 4.5
+        _RefractionAbsorption ("Depth Absorption (RGB)", Color) = (0.42, 0.16, 0.08, 1)
+
         _DetailDistance ("Normal Detail Distance", Float) = 280              // 法线细节随距离指数衰减的特征距离（米）
         _FoamDistance ("Foam Distance", Float) = 250                         // 波浪白沫随距离指数衰减的特征距离（米）
         _FogDistance ("Horizon Fog Distance", Float) = 420                   // 远海地平线雾化特征距离（米）
@@ -86,10 +92,14 @@ Shader "Water/FFT Ocean"
             #pragma shader_feature_local_fragment _RECEIVE_SHADOWS_OFF
             #pragma shader_feature_local_fragment _ _DEBUG_MODE_WORLDNORMAL _DEBUG_MODE_SLOPEVARIANCE _DEBUG_MODE_FOAMMASK _DEBUG_MODE_SCATTERSPLIT _DEBUG_MODE_SPECULAR _DEBUG_MODE_REFRACTIONDEPTH _DEBUG_MODE_BANDLOD
             #pragma shader_feature_local_fragment _OCEAN_FOAM_DETAIL
+            #pragma shader_feature_local_fragment _OCEAN_REFRACTION
             #define _SURFACE_TYPE_TRANSPARENT 1
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #if defined(_OCEAN_REFRACTION)
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+            #endif
             #include "FFTOceanAtmosphere.hlsl"
 
             // 顶点阶段使用的 4 张位移贴图（共用同一个线性/三线性循环采样器）
@@ -123,6 +133,8 @@ Shader "Water/FFT Ocean"
                 float _VarianceRoughnessStrength;
                 float4 _FoamDetailTex_ST;
                 float _UseFoamDetail, _FoamDetailTiling, _FoamDetailStrength, _FoamEdgeSoftness, _FoamFlowSpeed;
+                float4 _RefractionAbsorption;
+                float _UseRefraction, _RefractionStrength, _RefractionDepthScale;
             CBUFFER_END
 
             // ==================== 语义化渲染常量（按来源与可调性分类） ====================
@@ -343,8 +355,11 @@ Shader "Water/FFT Ocean"
             }
 
             // 综合计算单像素的受光水体颜色与白沫合成：
-            // 能量守恒组合 (1 - F) * 散射 + F * 环境反射 + 太阳 Beckmann/Smith 高光，最后叠受光泡沫。
+            // 能量守恒组合 (1 - F) * 水下颜色 + F * 环境反射 + 太阳 Beckmann/Smith 高光，最后叠受光泡沫。
             float3 EvaluateLitWater(Varyings input, float2 screenUV, float3 normal, float3 view, float foam,
+            #if defined(_OCEAN_REFRACTION)
+                float3 refractedColor, half3 transmittance,
+            #endif
                 float slopeVariance)
             {
                 // 获取主方向光（太阳）及其阴影衰减
@@ -386,7 +401,14 @@ Shader "Water/FFT Ocean"
                 float3 environment = EvaluateEnvironment(normal, view, input.positionWS, screenUV, roughnessRoot);
 
                 // 合成水体颜色，再按泡沫覆盖率混入受光白沫
+            #if defined(_OCEAN_REFRACTION)
+                float3 underwater = refractedColor * transmittance + scatter * (1.0 - transmittance);
+                float3 directSpecular = sun.color * specular * visibility;
+                float3 water = (1.0 - fresnel) * underwater + fresnel * environment + directSpecular;
+            #else
+                // 保留折射关闭时的 F004 高光合成顺序。
                 float3 water = (1.0 - fresnel) * scatter + fresnel * environment + sun.color * specular * visibility;
+            #endif
                 float3 litFoam = _FoamColor.rgb * lerp(kFoamInShadow, 1.0, nl * visibility)
                     * lerp(kFoamNeutralLight, 1.0, sun.color);
                 return lerp(water, litFoam, foam);
@@ -410,9 +432,28 @@ Shader "Water/FFT Ocean"
                     * saturate(surface.foam * 2.2);
                 surface.foam = lerp(surface.foam, erodedWave, _FoamDetailStrength);
             #endif
-                // 读取水面后方不透明深度，接触泡沫与折射深度视图共用这一次采样。
+                // 接触泡沫、浅水折射与深度视图共用未扰动的不透明深度。
                 float sceneDepth = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
                 float depthGap = sceneDepth - input.viewDepth;
+            #if defined(_OCEAN_REFRACTION) || defined(_DEBUG_MODE_REFRACTIONDEPTH)
+                bool rawValidDepth = (depthGap > 0.002) && (sceneDepth < 0.999 * _ProjectionParams.z);
+            #endif
+            #if defined(_OCEAN_REFRACTION)
+                float rawWaterDepth = rawValidDepth ? depthGap : 0.0;
+                float2 refractOffset = surface.slope * (_RefractionStrength * saturate(rawWaterDepth / 1.5));
+                float2 refractedUV = saturate(screenUV + refractOffset);
+                float refractedSceneDepth = LinearEyeDepth(SampleSceneDepth(refractedUV), _ZBufferParams);
+                float refractedGap = refractedSceneDepth - input.viewDepth;
+                bool validRefract = (refractedGap > 0.002) && (refractedSceneDepth < 0.999 * _ProjectionParams.z);
+                // 扰动命中水面前方或远裁剪面时，回退到未扰动的 UV 和水深。
+                float2 safeUV = validRefract ? refractedUV : screenUV;
+                float safeDepth = validRefract ? refractedGap : rawWaterDepth;
+                float validMask = (validRefract || rawValidDepth) ? 1.0 : 0.0;
+
+                float normalizedDepth = safeDepth / max(0.2, _RefractionDepthScale);
+                half3 transmittance = exp(-normalizedDepth * (_RefractionAbsorption.rgb * 4.0 + 0.5)) * validMask;
+                float3 refractedColor = SampleSceneColor(safeUV);
+            #endif
                 float contactContribution = EvaluateContactFoam(sceneDepth, depthGap,
             #if defined(_OCEAN_FOAM_DETAIL)
                     foamPattern, softness,
@@ -428,8 +469,12 @@ Shader "Water/FFT Ocean"
             #elif defined(_DEBUG_MODE_FOAMMASK)
                 return half4(surface.foam, contactContribution, finalFoam, 1.0);
             #elif defined(_DEBUG_MODE_REFRACTIONDEPTH)
-                bool validDepth = (depthGap > 0.002) && (sceneDepth < 0.999 * _ProjectionParams.z);
-                return validDepth ? half4(saturate(depthGap / 6.0).xxx, 1.0) : half4(0.0, 0.05, 0.12, 1.0);
+            #if defined(_OCEAN_REFRACTION)
+                return validMask > 0.5 ? half4(saturate(normalizedDepth).xxx, 1.0) : half4(0.0, 0.05, 0.12, 1.0);
+            #else
+                float normalizedDepth = depthGap / max(0.2, _RefractionDepthScale);
+                return rawValidDepth ? half4(saturate(normalizedDepth).xxx, 1.0) : half4(0.0, 0.05, 0.12, 1.0);
+            #endif
             #elif defined(_DEBUG_MODE_BANDLOD)
                 float detailFade = exp(-distanceWS / max(1.0, _DetailDistance));
                 float2 fadeRange = kDisplacementFadeRange * _ProjectionParams.z;
@@ -439,7 +484,11 @@ Shader "Water/FFT Ocean"
                 return half4(detailFade, displacementFade, foamFade, 1.0);
             #else
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
-                float3 water = EvaluateLitWater(input, screenUV, normal, view, finalFoam, surface.slopeVariance);
+                float3 water = EvaluateLitWater(input, screenUV, normal, view, finalFoam,
+            #if defined(_OCEAN_REFRACTION)
+                    refractedColor, transmittance,
+            #endif
+                    surface.slopeVariance);
             #if defined(_DEBUG_MODE_SCATTERSPLIT) || defined(_DEBUG_MODE_SPECULAR)
                 return half4(water, 1.0);
             #else

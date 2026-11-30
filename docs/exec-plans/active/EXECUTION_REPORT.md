@@ -1,35 +1,32 @@
-# F004 Stage A 执行报告
+# F005 Stage A 执行报告
 
-- 任务：`BL-A02`，白沫网纹阈值腐蚀与接触泡沫颗粒
+- 任务：`BL-A03`，浅水折射、前景深度防渗色和 Beer-Lambert 吸收
 - 轮次：Round 1 / 2
 - 状态：`READY_FOR_REVIEW`
-- Git 基线：`master @ 05b3293`（F003）
-- 写令牌：交回 Antigravity（Neon），进入 Stage B 装配与验收。
+- Git 基线：`master @ 4effccb`（F004）
+- 写令牌：交回 Antigravity（Neon），进入 Stage B 装配、验收与里程碑插审。
 
 ## 改动清单
 
 | 文件 | 改动 |
 | --- | --- |
-| `Assets/Shader/FFTOcean.shader` | 新增 `_OCEAN_FOAM_DETAIL` 片元本地变体、默认关闭的材质开关及网纹参数。由静止世界 XZ 坐标调用一次双尺度函数，使用该函数的两次纹理读取为波浪白沫和接触泡沫提供同一个图样。保留接触泡沫内圈与 FoamMask RGB 通道语义。 |
-| `Assets/Editor/FFTOceanShaderGUI.cs` | 将六项属性归入 Foam & Contact，使用单行纹理槽和自定义开关。通过 `SyncKeywords` 及 `LocalKeyword` 按 0.5 阈值同步。 |
-| `Assets/Editor/OceanFoamTextureGenerator.cs` | 在周期网格上确定性生成 R 网纹及 G 微泡，B 为混合预览，A 恒为 1。提供内存生成与 PNG 菜单导入入口。生成纹理使用线性 RGBA32、Repeat、三线性过滤及 Mipmap。 |
-| `Assets/Tests/EditMode/OceanShaderGuiAndKeywordEditModeTests.cs` | 覆盖新增属性、默认关闭、关键字本地作用域以及 0、0.49、0.5 和 1 的同步状态。 |
-| `Assets/Tests/EditMode/OceanFoamDetailEditModeTests.cs` | 仅生成内存纹理，覆盖尺寸、采样设置、双通道动态范围、横纵 Repeat 边界连续性及同种子像素一致性。 |
+| `Assets/Shader/FFTOcean.shader` | 接入 URP 不透明颜色读取入口、`_OCEAN_REFRACTION` 本地片元变体和四项 UnityPerMaterial 属性。复用未扰动深度，验证扰动后水深，命中前景或远裁剪面时回退到原 UV 和原深度。用 Beer-Lambert 透射混合场景颜色与体散射，双深度无效时透射归零。RefractionDepth 使用材质深度尺度归一化。 |
+| `Assets/Editor/FFTOceanShaderGUI.cs` | 在 Foam & Contact 之后加入 Shallow Refraction 折叠组，以自定义 Toggle 绘制 `_UseRefraction`，并在 `SyncKeywords` 用本地关键字同步 0.5 阈值。 |
+| `Assets/Tests/EditMode/OceanShaderGuiAndKeywordEditModeTests.cs` | 验证四项属性及默认值，覆盖本地关键字存在且不可由全局覆盖，以及 0、0.49、0.5、1 的同步结果。 |
 
-生成器按纹素中心采样周期域。边缘测试比较跨 Repeat 边界的一步与图内相邻纹素，而两侧边缘纹素属于不同采样位置。PNG 导入设为线性、Repeat、Mipmap、三线性、各向异性 4，并关闭 NPOT 缩放以保留用户传入的非二次幂尺寸。
+折射关闭时保留 F004 原有的体散射、高光和反射合成表达式。RefractionDepth 仍能查看未扰动深度，并统一使用 `_RefractionDepthScale`。
 
 ## Stage A 自查
 
-- 执行 `python C:\Users\33749\.gemini\config\skills\ta-shader-dev\scripts\shader_static_audit.py Assets/Shader --max-variants 256 --strict`，退出码 0。全目录 7 文件 **0 Error / 0 Warning**，均无 UTF-8 BOM。主 Shader **42 项属性、34 个 CBUFFER 成员、256 个理论变体**，原 36 项属性声明与默认值一致。
-- 用 Unity 安装内的 D3DCompiler 和项目 URP 14.0.12 源码离线编译 **全部 256 个 D3D11 片元组合**，无诊断。关闭泡沫细节时，128 个片元组合及 4 个顶点配置的 DXBC 可执行指令块与输入输出签名均与 `05b3293` 逐字节一致。
-- 使用本机 Unity 2022.3.62f3c1 的 Roslyn 和项目 NUnit 引用，以 C# 9 和警告视为错误离线编译两份 Editor 源码与两份测试源码，全部通过。
-- 在 Unity 自带 Mono 中以托管替身运行真实生成器源码和纹理测试断言。128 × 128、seed 2026 的 R/G 均值为 0.4394/0.2607，动态范围均为 1.0000。同种子两次像素逐项一致，四组跨边界平均差均小于相应图内相邻差。默认 512 × 512 的两通道动态范围同为 1.0000。该检查覆盖 CPU 像素逻辑，真实 Unity 的纹理创建和导入由 Stage B 实跑。
-- `git diff --check` 与 Git 白名单核对通过。保留开工前已有的任务单和 `feature_list.json` 修改。Stage A 未执行生成菜单、未生成 PNG 或 `.meta`、未修改磁盘材质及其他原生资产。未提交或推送。
+- 执行 `python C:\Users\33749\.gemini\config\skills\ta-shader-dev\scripts\shader_static_audit.py Assets/Shader --max-variants 512 --strict`，退出码 0。全目录 7 文件 **0 Error / 0 Warning**，均无 UTF-8 BOM。主 Shader **46 项属性、38 个 CBUFFER 成员、512 个理论变体**。既有 42 项属性声明与默认值逐行一致。
+- 使用 Unity 2022.3.62f3c1 安装内的 D3DCompiler 和项目 URP 14.0.12 源码，离线编译 **512 个 D3D11 片元组合**，无诊断。关闭折射时，224 个片元组合和全部 4 个顶点配置的 DXBC 可执行指令块与输入输出签名均与 `4effccb` 逐字节一致。另外 32 个深度调试片元组合与仅调整深度归一化及所需 CBUFFER 声明的 F004 对照逐字节一致。
+- 反汇编核对了泡沫细节开启时的典型组合。常规片元关闭折射为 1 次场景深度、0 次不透明颜色，开启为 2 次深度、1 次不透明颜色。RefractionDepth 关闭折射为 1 次深度，开启为 2 次深度，两者均为 0 次不透明颜色。
+- 用本机 Unity Roslyn 和项目 NUnit 引用按 C# 9 离线编译改动的 ShaderGUI 与 EditMode 测试，开启警告视为错误，均无诊断。真实 Unity 导入、EditMode 实跑和 Game View 视觉核验由 Stage B 完成。
+- `git diff --check` 及白名单核对通过。本单只有三个源码文件和本报告被修改，保留开工前已有的任务单和 `feature_list.json` 变更。未修改场景、材质、URP 资产、Prefab、Compute、`.meta` 或运行时脚本。未提交或推送。
 
 ## Stage B 装配与验收
 
-1. 在 EditMode 过 Unity 编译屏障，执行 `refresh_unity(mode="force", scope="all", compile="request", wait_for_ready=true)`。轮询编辑器状态直到编译及域重载完成，确认 Console 零 Error 和 Shader Warning。核对两份新增 C# 的 Unity 自动生成 `.meta`。
-2. 运行 `OceanFoamDetailEditModeTests` 与 `OceanShaderGuiAndKeywordEditModeTests`。确认纹理测试在真实 Unity 中通过，且 Inspector 新开关默认关闭，切换与多选编辑能正确同步本地关键字。
-3. 在 EditMode 执行菜单 `Tools/Water/Generate Procedural Foam Detail Texture`，生成 `Assets/Shader/Textures/OceanFoamDetail.png`。检查 512 × 512、Default、sRGB 关闭、Repeat、Mipmap、Trilinear、Aniso 4 及 R/G 通道预览。通过 Unity Inspector 将纹理装配到 `Water_FFTOcean.mat` 的 Foam Detail 槽。
-4. 在 `FFTOcean.unity` 使用同一确定性探针时刻、预热步数和机位抓取 Game View。先验证关闭状态与 F003 基线一致，再在近景波峰和航标入水线对照开关。对比时可将 Foam Drift Speed 临时设为 0，检查图样后恢复 0.03 验证缓慢漂移。用 FoamMask 检查 R 的波浪网纹、G 的清晰泡环和破碎外缘、B 的合成结果。临时截图写入 `Captures/F004/`。
-5. 通过 Unity 保存确认的材质装配，核对 PNG、相关目录和脚本的 `.meta` 配对及 Git 范围，记录视觉结果。
+1. 在 EditMode 执行 `refresh_unity(mode="force", scope="all", compile="request", wait_for_ready=true)`，轮询 `mcpforunity://editor/state` 至编译和域重载完成。用 `read_console` 核对零 Error、零 Shader Warning，运行 `OceanShaderGuiAndKeywordEditModeTests`，确认默认关闭及阈值测试通过。
+2. 当前项目资产全局 Opaque Texture 关闭，场景主相机的 Opaque Texture 使用管线设置。通过 Unity 在 `FFTOcean.unity` 的 Main Camera 启用相机级 Opaque Texture（`UniversalAdditionalCameraData.requiresColorOption = CameraOverrideOption.On`），核对 Depth Texture 保持开启。确认 `URP-HighFidelity.asset` 当前 `OpaqueDownsampling` 为 `_2xBilinear`，若近景航标轮廓出现颜色混边，在闸门 2 对照 `None` 再裁决采样设置。
+3. 在同一固定机位和确定性海面时刻获取 Game View。先验证折射关闭与 F004 对照一致，再通过 Unity Inspector 启用 `Water_FFTOcean.mat` 的 Shallow Refraction，以默认参数观察航标入水线。把航标水上边缘置于折射偏移可跨越的屏幕区域，检查水上轮廓是否保持干净，水下轮廓随深度变软并保留近浅远深的青蓝吸收。用 RefractionDepth 检查回退后的安全水深和天空／无效深度的蓝黑输出。
+4. 在中远景检查深海、天空边界、近景泡沫与 LEAN 高光，确认无渗色或突变。临时 Game View 抓帧写入 `Captures/F005/`。只通过 Unity 在 EditMode 保存通过验收的装配，复核 Git 资产状态并进入里程碑闸门 2。
