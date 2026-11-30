@@ -1,0 +1,150 @@
+[
+  {
+    "id": "F001",
+    "category": "foundation",
+    "pass_stage": "foundation",
+    "is_milestone": true,
+    "milestone_reason": "确立 4 层 .asmdef 编译边界、EditMode/PlayMode 测试底座、RenderPipelineManager.beginCameraRendering 渲染回调与确定性海洋探针",
+    "requires_visual_review": false,
+    "requires_playtest_gate": false,
+    "probe_mode": "editmode_simulate",
+    "backlog_refs": ["BL-003", "BL-A04#5"],
+    "description": "建立 Water.Runtime / Water.Editor / Water.Tests.EditMode / Water.Tests.PlayMode 四层 .asmdef 与 AssemblyInfo.cs（零文件搬移、零序列化断引用）；升级 InitialSpectrumGenerator（double 模拟时钟、泡沫步长钳制、Kernel.IsValid 防护、SimulateDeterministic 确定性推进）；将 FFTOceanSurface 跟随逻辑迁移至 RenderPipelineManager.beginCameraRendering；新增 OceanLookdevProbe 与基础 EditMode/PlayMode 自动化测试。",
+    "steps": [
+      "执行 Domain Reload 编译屏障，确认 read_console 零编译 Error 与严重 Warning",
+      "运行 manage_scene(validate) 确认 Assets/Scenes/FFTOcean.unity 与 SampleScene.unity 零缺失脚本与序列化断引用",
+      "运行 EditMode 与 PlayMode 自动化测试（PlayMode init_timeout=120000），确认全绿且退出 PlayMode 后 git diff 无资产污染",
+      "在 EditMode 调用 OceanLookdevProbe.SeekTo 验证确定性抓帧链路无报错，完成里程碑 Neon 插审与闸门 2 确认"
+    ],
+    "max_review_rounds": 2,
+    "review_rounds": 0,
+    "status": "done",
+    "passes": true
+  },
+  {
+    "id": "F002",
+    "category": "shader-debug-and-gui",
+    "pass_stage": "pass1-logic",
+    "is_milestone": false,
+    "milestone_reason": "",
+    "requires_visual_review": true,
+    "requires_playtest_gate": false,
+    "probe_mode": "editmode_simulate",
+    "backlog_refs": ["BL-A00", "BL-A04#5"],
+    "description": "为 FFTOcean.shader 接入 _DEBUG_MODE 本地关键字调试视图（None / WorldNormal / SlopeVariance / FoamMask / ScatterSplit / Specular / RefractionDepth / BandLOD）与 _RECEIVE_SHADOWS_OFF 阴影接收开关；在 Assets/Editor/FFTOceanShaderGUI.cs 实现折叠分组 ShaderGUI。",
+    "steps": [
+      "运行 shader_static_audit.py Assets/Shader 确认 0 Error、无 UTF-8 BOM、UnityPerMaterial CBUFFER 完整且仅使用 shader_feature_local_fragment",
+      "执行编译屏障与 EditMode 材质属性/关键字自动化测试，确认零 Error 且默认 _DEBUG_MODE=None 画面与 81f5b4c 一致",
+      "在 EditMode 切换 WorldNormal / FoamMask / ScatterSplit / Specular / BandLOD 抓 game_view 截图至 Captures/F002/，核验各调试通道无 NaN 与异常"
+    ],
+    "max_review_rounds": 2,
+    "review_rounds": 0,
+    "status": "pending",
+    "passes": false
+  },
+  {
+    "id": "F003",
+    "category": "ocean-realism-antialiasing",
+    "pass_stage": "pass1-logic",
+    "is_milestone": true,
+    "milestone_reason": "变更 _SlopeAndJacobian.b GPU 纹理通道语义（原始 Jacobian -> 坡度二阶矩 sx²+sz²）并升级核心高光 BRDF 抗锯齿模型",
+    "requires_visual_review": true,
+    "requires_playtest_gate": false,
+    "probe_mode": "editmode_simulate",
+    "backlog_refs": ["BL-A01"],
+    "description": "修正 InitialSpectrum.compute 波峰斜率分母去除 abs（改为 max(0.25, 1 + scaledHorizontalGradient)），并将坡度二阶矩 min(dot(slope, slope), 16.0) 写入 _SlopeAndJacobian.b；在 FFTOcean.shader 实现逐波段 LEAN/Toksvig 未解析坡度方差粗糙度补偿与 SlopeVariance Debug View，根除远海地平线亮白反光带。",
+    "steps": [
+      "运行 shader_static_audit.py Assets/Shader 与 fxc cs_5_0 离线编译探测（InitialSpectrum.compute 6 个 Kernel 全过，0 Error）",
+      "执行编译屏障与 EditMode/PlayMode 测试（验证 SlopeSecondMoment 非负有限且无 NaN/Inf）",
+      "在 CAM-02-MidSunPath 与远海地平线视角经确定性探针抓 game_view Before/After 与 SlopeVariance 视图至 Captures/F003/，确认近景碎光锐利且远海亮白反光条彻底消除，过闸门 2"
+    ],
+    "max_review_rounds": 2,
+    "review_rounds": 0,
+    "status": "pending",
+    "passes": false
+  },
+  {
+    "id": "F004",
+    "category": "ocean-realism-foam",
+    "pass_stage": "pass1-logic",
+    "is_milestone": false,
+    "milestone_reason": "",
+    "requires_visual_review": true,
+    "requires_playtest_gate": false,
+    "probe_mode": "editmode_simulate",
+    "backlog_refs": ["BL-A02"],
+    "description": "在 FFTOcean.shader 接入平铺泡沫细节网纹贴图（_OCEAN_FOAM_DETAIL 本地关键字，双尺度错位 UV 腐蚀 Jacobian 白沫与航标接触泡沫边缘），并在 Assets/Editor/OceanFoamTextureGenerator.cs 提供无缝气泡网纹纹理生成工具供 Stage B 生成资产并装配至 Water_FFTOcean.mat。",
+    "steps": [
+      "运行 shader_static_audit.py Assets/Shader 确认 0 Error 且 _OCEAN_FOAM_DETAIL 关闭时零额外采样",
+      "Stage B 在 EditMode 生成无缝泡沫网纹 PNG 并配置 Repeat/Mipmap 导入设置，装配至 Water_FFTOcean.mat 并保存",
+      "于近景航标机位（CAM-01）与中景（CAM-02）抓 game_view 截图及 FoamMask 调试图至 Captures/F004/，核验白沫呈现自然网纹颗粒且航标接触水线无呆板白边"
+    ],
+    "max_review_rounds": 2,
+    "review_rounds": 0,
+    "status": "pending",
+    "passes": false
+  },
+  {
+    "id": "F005",
+    "category": "ocean-realism-refraction",
+    "pass_stage": "pass1-logic",
+    "is_milestone": true,
+    "milestone_reason": "接入 URP _CameraOpaqueTexture（需在 Main Camera / URP 管线层核验开启 RequireOpaqueTexture 与 OpaqueDownsampling）并实现浅水折射与深度防渗色",
+    "requires_visual_review": true,
+    "requires_playtest_gate": false,
+    "probe_mode": "editmode_simulate",
+    "backlog_refs": ["BL-A03"],
+    "description": "在 FFTOcean.shader 引入 DeclareOpaqueTexture.hlsl，在 _OCEAN_REFRACTION 本地关键字下实现法线扰动 UV、前景深度防渗色回退、Beer-Lambert 深度吸收 exp(-d * absorption) 与深海散射无缝融合，并补全 RefractionDepth Debug View。",
+    "steps": [
+      "运行 shader_static_audit.py Assets/Shader 确认 0 Error 且 _OCEAN_REFRACTION 关闭时零额外采样",
+      "Stage B 在 EditMode 为 FFTOcean.unity 主相机开启 RequiresOpaqueTexture（并核验 OpaqueDownsampling），保存场景",
+      "于近景航标机位（CAM-01）与中景（CAM-02）抓 game_view 截图及 RefractionDepth 视图至 Captures/F005/，确认水下航标轮廓清晰折射、水面上方航标零前景渗色且远海深水色板不漂移，过闸门 2"
+    ],
+    "max_review_rounds": 2,
+    "review_rounds": 0,
+    "status": "pending",
+    "passes": false
+  },
+  {
+    "id": "F006",
+    "category": "extensibility-contracts",
+    "pass_stage": "pass1-logic",
+    "is_milestone": true,
+    "milestone_reason": "冻结 5 项体积云/天气/ToD 跨系统渲染接口契约与 OceanSpectrumPreset ScriptableObject Schema",
+    "requires_visual_review": true,
+    "requires_playtest_gate": false,
+    "probe_mode": "editmode_simulate",
+    "backlog_refs": ["BL-A04", "BL-A05"],
+    "description": "落地 5 项未来接口：升级 FFTOceanAtmosphere.hlsl 全局大气/雾接口（FFTOcean 与 FFTOceanSky 共用，无控制器自动本地回退）；封装 EvaluateOceanReflection（暴露 _SkyProbeBlend 与 _OCEAN_PLANAR_REFLECTION 槽位）；接入 SampleCloudTransmittance 云影钩子（_OCEAN_CLOUD_SHADOW）；改造阴影底亮与泡沫环境光分离公式根除黑夜白沫自发光并预留 _RainRippleStrength；新增 OceanSpectrumPreset ScriptableObject 与对应 EditMode 单元测试。",
+    "steps": [
+      "运行 shader_static_audit.py Assets/Shader 与编译屏障，确认 0 Error 且未启用未来关键字时零运行时开销",
+      "运行 EditMode/PlayMode 测试验证：无全局大气控制器时回退本地色板、OceanSpectrumPreset 参数应用与插值正确、夜间零光比下泡沫亮度归零",
+      "于正午/日落/蓝调/夜晚 4 组临时光照工况经确定性探针抓 game_view 至 Captures/F006/，核验黑夜白沫不自发光且海天全局覆盖同步，过闸门 2"
+    ],
+    "max_review_rounds": 2,
+    "review_rounds": 0,
+    "status": "pending",
+    "passes": false
+  },
+  {
+    "id": "F007",
+    "category": "lookdev-and-baseline-freeze",
+    "pass_stage": "pass2-polish",
+    "is_milestone": false,
+    "milestone_reason": "",
+    "requires_visual_review": true,
+    "requires_playtest_gate": true,
+    "probe_mode": "editmode_simulate",
+    "backlog_refs": ["BL-002"],
+    "description": "对照 VISUAL_SPEC.md 完成 Phase A 写实海洋综合参数精调与 4 时段（High Sun / Golden Hour / Blue Hour / Night-Overcast）Lookdev 矩阵验图；锁定 CAM-01-CloseBuoy、CAM-02-MidSunPath、CAM-03-HorizonLOD 机位与确定性时刻 t，冻结 3 张 Golden Visual Baseline 截图至 docs/graphics-lab/baselines/ 并更新 VISUAL_PRIORITY.md。",
+    "steps": [
+      "L1 静态核查：全目录 shader_static_audit.py 0 Error，全部场景通过 manage_scene(validate) 零缺失引用",
+      "L2 确定性多机位 + 4 时段矩阵抓帧：输出 Captures/F007/ 全部对比图与 7 项 _DEBUG_MODE 检查图，并跑通全部 EditMode & PlayMode 回归测试",
+      "L3 多模态审校与闸门 3：逐条核对 VISUAL_SPEC.md 反面清单无违例，冻结 3 机位黄金基准图至 docs/graphics-lab/baselines/ 并更新 VISUAL_PRIORITY.md，停顿请用户在 Unity Editor 实机体验拍板 Phase A 终审"
+    ],
+    "max_review_rounds": 2,
+    "review_rounds": 0,
+    "status": "pending",
+    "passes": false
+  }
+]

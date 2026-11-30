@@ -204,6 +204,12 @@ public class InitialSpectrumGenerator : MonoBehaviour
     /// <summary>只读访问：最近一次成功生成频谱所使用的世界空间周期长度（米）。</summary>
     public float GeneratedLengthScale => generatedLengthScale;
 
+    public double SimulationTime => simulationTime;
+    public bool HasSpectrum => hasSpectrum;
+    public bool PauseAutomaticSimulation { get; set; }
+
+    private double simulationTime;
+
     /// <summary>持久化静态色散频率查找表（RFloat）：R = ω(k)，初始化时算一次，逐帧直接查表省去超越函数。</summary>
     private RenderTexture dispersionMap;
 
@@ -234,6 +240,7 @@ public class InitialSpectrumGenerator : MonoBehaviour
     private void OnEnable()
     {
         TryGetComponent(out meshRenderer);
+        simulationTime = 0d;
         needsRegeneration = true;
     }
 
@@ -249,13 +256,20 @@ public class InitialSpectrumGenerator : MonoBehaviour
     /// </summary>
     private void Update()
     {
-        if (spectrumShader == null)
+        if (PauseAutomaticSimulation || spectrumShader == null)
             return;
 
         if (needsRegeneration || (hasSpectrum && (cachedShader != spectrumShader || !TexturesReady())))
+        {
             Generate();
+        }
         else if (hasSpectrum && Application.IsPlaying(gameObject))
-            AdvanceSpectrum(Time.time, Time.deltaTime * 60f, resetFoam: false);
+        {
+            float deltaTime = Time.deltaTime;
+            simulationTime += deltaTime;
+            float foamStep = Mathf.Clamp(deltaTime * 60f, 0f, 4f);
+            AdvanceSpectrum((float)simulationTime, foamStep, resetFoam: false);
+        }
     }
 
     /// <summary>
@@ -265,27 +279,72 @@ public class InitialSpectrumGenerator : MonoBehaviour
     [ContextMenu("Regenerate Initial Spectrum")]
     public void Generate()
     {
-        needsRegeneration = false;
-        if (spectrumShader == null)
-        {
-            Debug.LogError("Assign InitialSpectrum.compute before generating the spectrum.", this);
+        simulationTime = 0d;
+        if (!GenerateInitialSpectrum())
             return;
+
+        float deltaTime = Application.IsPlaying(gameObject) ? Time.deltaTime : 1f / 60f;
+        float foamStep = Mathf.Clamp(deltaTime * 60f, 0f, 4f);
+        AdvanceSpectrum((float)simulationTime, foamStep, resetFoam: true);
+        hasSpectrum = true;
+        BindOceanMaps(displacementAndFoam, slopeAndJacobian, ready: true);
+    }
+
+    /// <summary>重置泡沫历史，按固定步长推进到指定时刻。</summary>
+    public void SimulateDeterministic(double targetTimeSeconds, int foamWarmupSteps = 0,
+        float fixedStepSeconds = 1f / 60f)
+    {
+        if (!double.IsFinite(targetTimeSeconds) || targetTimeSeconds < 0d || targetTimeSeconds > float.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(targetTimeSeconds));
+        if (!float.IsFinite(fixedStepSeconds) || fixedStepSeconds <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(fixedStepSeconds));
+
+        int warmupSteps = Math.Max(0, foamWarmupSteps);
+        double startTime = targetTimeSeconds - warmupSteps * (double)fixedStepSeconds;
+        if (startTime < -float.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(fixedStepSeconds), "The warmup start exceeds the shader time range.");
+
+        if ((!hasSpectrum || needsRegeneration || cachedShader != spectrumShader || !TexturesReady()) &&
+            !GenerateInitialSpectrum())
+            return;
+
+        float foamStep = Mathf.Clamp(fixedStepSeconds * 60f, 0f, 4f);
+        AdvanceSpectrum((float)startTime, foamStep, resetFoam: true);
+        // 从目标时刻反推每一步，末步精确使用目标时刻。
+        for (int remaining = warmupSteps - 1; remaining >= 0; remaining--)
+        {
+            double time = targetTimeSeconds - remaining * (double)fixedStepSeconds;
+            AdvanceSpectrum((float)time, foamStep, resetFoam: false);
         }
 
-        if (!ValidateAndClampParameters())
-            return;
+        simulationTime = targetTimeSeconds;
+        hasSpectrum = true;
+        BindOceanMaps(displacementAndFoam, slopeAndJacobian, ready: true);
+    }
 
+    /// <summary>初始化静态频谱与色散表，首帧由调用方按自己的时钟推进。</summary>
+    private bool GenerateInitialSpectrum()
+    {
+        needsRegeneration = false;
         hasSpectrum = false;
-        if (!CacheKernels() || !EnsureTextures())
-            return;
+        if (spectrumShader == null)
+        {
+            ReleaseResources();
+            Debug.LogError("Assign InitialSpectrum.compute before generating the spectrum.", this);
+            return false;
+        }
+
+        if (!ValidateAndClampParameters() || !CacheKernels())
+        {
+            ReleaseResources();
+            return false;
+        }
+        if (!EnsureTextures())
+            return false;
 
         generatedLengthScale = lengthScale;
         DispatchInitialSpectrum();
-        bool playing = Application.IsPlaying(gameObject);
-        // 编辑模式下固定采样 t=0 且步长=1 以展示静态预览；运行模式下同步当前时间并重置历史泡沫
-        AdvanceSpectrum(playing ? Time.time : 0f, playing ? Time.deltaTime * 60f : 1f, resetFoam: true);
-        hasSpectrum = true;
-        BindOceanMaps(displacementAndFoam, slopeAndJacobian, ready: true);
+        return true;
     }
 
     /// <summary>
@@ -368,6 +427,12 @@ public class InitialSpectrumGenerator : MonoBehaviour
         }
 
         int index = spectrumShader.FindKernel(kernelName);
+        if (index < 0)
+        {
+            Debug.LogError($"Could not find spectrum kernel {kernelName}.", this);
+            return false;
+        }
+
         spectrumShader.GetKernelThreadGroupSizes(index, out uint x, out uint y, out uint z);
         if (x == 0 || y == 0 || z == 0)
         {
@@ -459,6 +524,9 @@ public class InitialSpectrumGenerator : MonoBehaviour
     /// </summary>
     private void TransformSpectrum(RenderTexture spectrum, RenderTexture spatialOutput)
     {
+        if (!horizontalIfft.IsValid || !verticalIfft.IsValid)
+            return;
+
         RenderTexture intermediate = scratch[ScratchMap.IfftIntermediate];
         var shader = cachedShader;
         shader.SetTexture(horizontalIfft.Index, ShaderIds.IfftInput, spectrum);
@@ -613,6 +681,8 @@ public class InitialSpectrumGenerator : MonoBehaviour
         /// <summary>该 Kernel 的 X/Y 维度每组线程数（例如 [numthreads(8, 8, 1)] 对应 8, 8）。</summary>
         private readonly int threadsX, threadsY;
 
+        public bool IsValid => Index >= 0 && threadsX > 0 && threadsY > 0;
+
         /// <summary>保存已校验的 Kernel 索引和线程组尺寸。</summary>
         public Kernel(int index, int threadsX, int threadsY)
         {
@@ -622,8 +692,11 @@ public class InitialSpectrumGenerator : MonoBehaviour
         }
 
         /// <summary>按向上取整的线程组数量，对 size × size 二维网格派发当前 Kernel。</summary>
-        public void DispatchGrid(ComputeShader shader, int size) =>
-            shader.Dispatch(Index, (size + threadsX - 1) / threadsX, (size + threadsY - 1) / threadsY, 1);
+        public void DispatchGrid(ComputeShader shader, int size)
+        {
+            if (IsValid)
+                shader.Dispatch(Index, (size + threadsX - 1) / threadsX, (size + threadsY - 1) / threadsY, 1);
+        }
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -6,7 +7,7 @@ using UnityEngine.Rendering;
 /// <para>
 /// 职责：
 /// 1. 程序化生成一个“近密远疏”的极坐标径向海面网格（围绕相机展开，兼顾近处波浪细节与远处海平线覆盖）。
-/// 2. 每帧在 LateUpdate 中将网格中心跟随相机水平位置移动（保持世界坐标波浪相位连续），并同步更新渲染包围盒。
+/// 2. 在 SRP 相机渲染前将网格中心跟随相机水平位置移动（保持世界坐标波浪相位连续），并同步更新渲染包围盒。
 /// 3. 通过 MaterialPropertyBlock 将最多 4 个 InitialSpectrumGenerator 生成的位移图、坡度/泡沫图及平铺参数绑定给 FFTOcean.shader。
 /// </para>
 /// </summary>
@@ -49,11 +50,13 @@ public sealed class FFTOceanSurface : MonoBehaviour
     /// <summary>Shader 属性 ID：径向网格跟随相机的世界中心坐标（XZ 随相机，Y 为海平面高度）。</summary>
     private static readonly int GridCenterId = Shader.PropertyToID("_GridCenter");
 
-    /// <summary>网格跟随的目标相机；留空时自动回退到 Camera.main。</summary>
+    /// <summary>海面径向网格跟随的 Game 主相机；留空时自动回退到 Camera.main（SceneView 渲染时也保持锁定该主相机，便于在 Scene View 观察网格与 LOD）。</summary>
     [SerializeField] private Camera viewCamera;
 
     /// <summary>引用的 4 个多尺度频谱生成器组件（通常从大尺度涌浪到小尺度碎浪排列）。</summary>
     [SerializeField] private InitialSpectrumGenerator[] bands = new InitialSpectrumGenerator[BandCount];
+
+    internal IReadOnlyList<InitialSpectrumGenerator> Bands => bands;
 
     /// <summary>控制 4 个频段贡献比例的权重向量（xyzw 分别对应 Band 0~3，设为 0 可单独屏蔽某层）。</summary>
     [SerializeField] private Vector4 bandWeights = Vector4.one;
@@ -106,15 +109,35 @@ public sealed class FFTOceanSurface : MonoBehaviour
         meshRenderer = GetComponent<MeshRenderer>();
         properties ??= new MaterialPropertyBlock();
         propertiesApplied = false;
+        RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
     }
 
-    /// <summary>
-    /// 在相机与各频谱生成器完成本帧更新后执行：确保网格就绪，并同步网格中心与四波段贴图参数。
-    /// </summary>
+    private void OnBeginCameraRendering(ScriptableRenderContext context, Camera renderingCamera)
+    {
+        if (renderingCamera == null || renderingCamera.cameraType == CameraType.Preview)
+            return;
+
+        Camera targetCamera = viewCamera != null ? viewCamera : Camera.main;
+        EnsureGridMesh();
+        UpdateOceanProperties(targetCamera);
+    }
+
+    /// <summary>显式刷新径向网格、包围盒与四波段材质绑定。</summary>
+    public void RefreshSurfaceNow(Camera overrideCamera = null)
+    {
+        if (!isActiveAndEnabled)
+            return;
+
+        EnsureGridMesh();
+        Camera targetCamera = overrideCamera != null ? overrideCamera : (viewCamera != null ? viewCamera : Camera.main);
+        UpdateOceanProperties(targetCamera);
+    }
+
+    /// <summary>没有 SRP 回调时也能初始化网格。</summary>
     private void LateUpdate()
     {
-        EnsureGridMesh();
-        UpdateOceanProperties();
+        if (oceanMesh == null || GraphicsSettings.currentRenderPipeline == null)
+            EnsureGridMesh();
     }
 
     /// <summary>
@@ -140,9 +163,8 @@ public sealed class FFTOceanSurface : MonoBehaviour
     /// <summary>
     /// 计算海面网格跟随相机的中心点，按脏检查更新渲染包围盒与 MaterialPropertyBlock。
     /// </summary>
-    private void UpdateOceanProperties()
+    private void UpdateOceanProperties(Camera camera)
     {
-        Camera camera = viewCamera != null ? viewCamera : Camera.main;
         Vector3 center = camera != null ? camera.transform.position : transform.position;
         // 仅跟随相机水平位置 XZ，海面基准高度始终锁定在当前 Transform.y
         center.y = transform.position.y;
@@ -296,6 +318,7 @@ public sealed class FFTOceanSurface : MonoBehaviour
     /// </summary>
     private void OnDisable()
     {
+        RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
         ReleaseMesh();
         System.Array.Clear(boundDisplacements, 0, boundDisplacements.Length);
         System.Array.Clear(boundSlopes, 0, boundSlopes.Length);

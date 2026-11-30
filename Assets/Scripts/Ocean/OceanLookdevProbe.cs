@@ -1,0 +1,54 @@
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Water.Ocean
+{
+    public sealed class OceanLookdevProbe : MonoBehaviour
+    {
+        [SerializeField] private FFTOceanSurface surface;
+        [SerializeField, Min(0)] private int defaultWarmupSteps = 60;
+
+        /// <summary>推进海面的所有活动波段。至少一个波段成功且全部活动波段就绪时返回 true。</summary>
+        public static bool SeekOceanTo(FFTOceanSurface surface, double targetTimeSeconds, int foamWarmupSteps = 60,
+            float fixedStepSeconds = 1f / 60f, Camera cameraOverride = null)
+        {
+            if (surface == null || !surface.isActiveAndEnabled)
+                return false;
+
+            var generators = new List<InitialSpectrumGenerator>();
+            var seen = new HashSet<InitialSpectrumGenerator>();
+            if (surface.Bands != null)
+            {
+                foreach (var band in surface.Bands)
+                {
+                    if (band != null && band.isActiveAndEnabled && seen.Add(band))
+                        generators.Add(band);
+                }
+            }
+
+            foreach (var band in surface.GetComponents<InitialSpectrumGenerator>())
+            {
+                if (band != null && band.isActiveAndEnabled && seen.Add(band))
+                    generators.Add(band);
+            }
+
+            bool ready = generators.Count > 0;
+            foreach (var band in generators)
+            {
+                band.SimulateDeterministic(targetTimeSeconds, foamWarmupSteps, fixedStepSeconds);
+                ready &= band.HasSpectrum;
+            }
+
+            surface.RefreshSurfaceNow(cameraOverride);
+            return ready;
+        }
+
+        public void SeekTo(float seconds)
+        {
+            FFTOceanSurface targetSurface = surface != null ? surface : GetComponent<FFTOceanSurface>();
+            SeekOceanTo(targetSurface, seconds, defaultWarmupSteps);
+        }
+    }
+}
+#endif

@@ -1,0 +1,11 @@
+{
+    "name": "Water.Editor",
+    "references": [
+        "Water.Runtime",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ]
+}
