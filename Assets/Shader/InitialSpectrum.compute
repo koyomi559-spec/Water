@@ -27,7 +27,7 @@
 // 4. 位移场（打包与空间输出）     : RGBA = (Dx, Dz, H, ∂Dz/∂x)。
 // 5. 偏导场（打包与空间输出）     : RGBA = (∂H/∂x, ∂H/∂z, ∂Dx/∂x, ∂Dz/∂z)。
 // 6. _DisplacementAndFoam       : RGBA = (水平X位移, 高度Y, 水平Z位移, 泡沫)。
-// 7. _SlopeAndJacobian          : RGBA = (修正X坡度, 修正Z坡度, 原始Jacobian, 泡沫)。
+// 7. _SlopeAndJacobian          : RG = 修正 X/Z 坡度，B = 坡度二阶矩 min(sx² + sz², 16)，A = 泡沫。
 
 RWTexture2D<float4> _InitialSpectrum;            // 输出：初始复频谱 H0(k)，RG = 实部/虚部
 Texture2D<float4> _InitialSpectrumInput;         // 输入：供共轭打包读取的初始复频谱 H0(k)
@@ -42,7 +42,7 @@ RWTexture2D<float4> _IfftOutput;                 // 输出：当前方向一维 
 Texture2D<float4> _SpatialDisplacementInput;     // 输入：IFFT 后的空间位移场 (Dx, Dz, H, dDz/dx)
 Texture2D<float4> _SpatialDerivativesInput;      // 输入：IFFT 后的空间偏导场 (dH/dx, dH/dz, dDx/dx, dDz/dz)
 RWTexture2D<float4> _DisplacementAndFoam;        // 输出：最终顶点位移与泡沫贴图
-RWTexture2D<float4> _SlopeAndJacobian;           // 输出：最终法线坡度、Jacobian 与泡沫贴图
+RWTexture2D<float4> _SlopeAndJacobian;           // 输出：修正坡度、坡度二阶矩与泡沫贴图
 RWTexture2D<float> _FoamHistory;                 // 读写：上一帧累积的泡沫历史（0 ~ 1）
 
 int _Resolution, _Seed;                          // _Resolution: 频谱边长(2的幂)；_Seed: 高斯随机种子
@@ -419,8 +419,10 @@ void CS_AssembleOceanMaps(uint3 id : SV_DispatchThreadID)
 
     // 施加尖峰度缩放后的水平位移，以及按水平伸缩修正后的真实切面坡度
     float2 horizontal = horizontalDisplacement * _WaveSharpness;
-    float2 slope = heightSlope / (1.0f + abs(scaledHorizontalGradient));
+    // 保留压缩对坡度的增陡作用，并限制分母以避免折叠处出现奇点或法线翻转。
+    float2 slope = heightSlope / max(0.25f, 1.0f + scaledHorizontalGradient);
+    float slopeSecondMoment = min(dot(slope, slope), 16.0f);
     // 位移图保留 A=foam 以兼容单层预览；坡度图同步写 A=foam，使主海面片元只需采坡度图即可同时拿到法线和泡沫
     _DisplacementAndFoam[id.xy] = float4(horizontal.x, height, horizontal.y, foam);
-    _SlopeAndJacobian[id.xy] = float4(slope, jacobian, foam);
+    _SlopeAndJacobian[id.xy] = float4(slope, slopeSecondMoment, foam);
 }

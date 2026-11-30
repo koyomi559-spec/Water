@@ -17,7 +17,8 @@ namespace Water.Editor
             ("Colors & Atmosphere", new[] { "_ScatterColor", "_CrestColor", "_FoamColor", "_HorizonColor", "_ZenithColor" }),
             ("Lighting & Scatter", new[] { "_CrestScatter", "_ViewScatter", "_LightScatter", "_AmbientScatter",
                 "_ReflectionStrength", "_SunSpecular", ReceiveShadowsProperty }),
-            ("Roughness & Normals", new[] { "_Roughness", "_FoamRoughness", "_NormalStrength", "_NormalVariation" }),
+            ("Roughness & Normals", new[] { "_Roughness", "_FoamRoughness", "_VarianceRoughnessStrength",
+                "_NormalStrength", "_NormalVariation" }),
             ("Foam & Contact", new[] { "_FoamOpacity", "_ContactFoam", "_ContactWidth" }),
             ("Distance & Horizon Fog", new[] { "_DetailDistance", "_FoamDistance", "_FogDistance" }),
             ("Debug & Diagnostics", new[] { DebugModeProperty })
@@ -119,6 +120,11 @@ namespace Water.Editor
 
         public static void SyncKeywords(Material material)
         {
+            if (material == null || material.shader == null)
+            {
+                return;
+            }
+
             LocalKeywordSpace keywordSpace = material.shader.keywordSpace;
             bool shadowsOff = material.HasProperty(ReceiveShadowsProperty)
                 && material.GetFloat(ReceiveShadowsProperty) < 0.5f;

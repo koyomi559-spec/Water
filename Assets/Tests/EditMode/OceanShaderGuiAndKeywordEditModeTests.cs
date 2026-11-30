@@ -24,7 +24,7 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
         {
             "_ScatterColor", "_CrestColor", "_FoamColor", "_HorizonColor", "_ZenithColor",
             "_CrestScatter", "_ViewScatter", "_LightScatter", "_AmbientScatter", "_ReflectionStrength", "_SunSpecular",
-            "_Roughness", "_FoamRoughness", "_NormalStrength", "_NormalVariation",
+            "_Roughness", "_FoamRoughness", "_VarianceRoughnessStrength", "_NormalStrength", "_NormalVariation",
             "_FoamOpacity", "_ContactFoam", "_ContactWidth", "_DetailDistance", "_FoamDistance", "_FogDistance",
             "_ReceiveShadows", "_DebugMode"
         };
@@ -38,6 +38,7 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
             }
 
             Assert.That(material.GetFloat("_ReceiveShadows"), Is.EqualTo(1f));
+            Assert.That(material.GetFloat("_VarianceRoughnessStrength"), Is.EqualTo(1f));
             Assert.That(material.GetFloat("_DebugMode"), Is.Zero);
         }
         finally

@@ -3,7 +3,7 @@
 // 作用：配合 FFTOceanSurface 挂载的近密远疏径向网格，完成四尺度海面的最终着色：
 //   - 顶点阶段：按局部网格间距自适应选择 Mip 等级，叠加四层三维波浪位移并向地平线平滑衰减；
 //              同时预计算视空间深度与竖直环境球谐光照传给片元以节省逐像素算力。
-//   - 片元阶段：仅采样 4 次 _OceanSlope0..3 同时取得四层坡度与白沫；叠加相机深度接触泡沫、
+//   - 片元阶段：仅采样 4 次 _OceanSlope0..3 同时取得四层坡度、二阶矩与白沫；叠加相机深度接触泡沫、
 //              Beckmann/Smith 太阳高光、波峰次表面散射、粗糙度菲涅尔、天空+探针反射、主光阴影与远雾。
 // ============================================================================
 Shader "Water/FFT Ocean"
@@ -30,6 +30,7 @@ Shader "Water/FFT Ocean"
         // ==================== 粗糙度与法线细节 ====================
         _Roughness ("Surface Roughness", Range(0.04, 0.8)) = 0.19            // 清水表面基础微表面粗糙度
         _FoamRoughness ("Foam Roughness", Range(0, 1)) = 0.34                // 泡沫覆盖区域额外增加的粗糙度
+        _VarianceRoughnessStrength ("Variance Roughness (LEAN)", Range(0, 2)) = 1.0
         _NormalStrength ("Normal Strength", Range(0, 3)) = 1.25              // 波浪法线坡度整体缩放倍数
         _NormalVariation ("Spatial Normal Variation", Range(0, 1)) = 0.4     // 远处打破周期平铺感的空间法线调制强度
 
@@ -107,6 +108,7 @@ Shader "Water/FFT Ocean"
                 float _NormalStrength, _NormalVariation, _FoamOpacity, _ContactFoam, _ContactWidth;
                 float _DetailDistance, _FoamDistance, _FogDistance;
                 float _ReceiveShadows, _DebugMode;
+                float _VarianceRoughnessStrength;
             CBUFFER_END
 
             // ==================== 语义化渲染常量（按来源与可调性分类） ====================
@@ -219,30 +221,42 @@ Shader "Water/FFT Ocean"
             struct OceanSample
             {
                 float2 slope; // 合成并经距离衰减后的世界空间 X/Z 表面坡度
+                float slopeVariance; // 滤波与坡度衰减转移到微表面的未解析方差
                 float foam;   // 合成并经距离衰减后的波浪白沫强度（0 ~ 1）
             };
 
-            // 采样四层 _OceanSlope0..3，一次同时获得各层坡度（RG）与波浪泡沫（A），
+            // 采样四层 _OceanSlope0..3，一次获得各层坡度（RG）、二阶矩（B）与波浪泡沫（A），
             // 并施加远景低频空间调制与距离衰减，减少远处重复平铺感。
             OceanSample SampleOceanSurface(float2 xz, float distanceWS)
             {
-                // 每张坡度贴图已将白沫写入 Alpha 通道，因此片元只需 4 次采样即可同时拿坡度与白沫
-                float4 band0 = SAMPLE_TEXTURE2D(_OceanSlope0, sampler_OceanSlope0, BandUV(xz, 0)) * _BandWeight.x;
-                float4 band1 = SAMPLE_TEXTURE2D(_OceanSlope1, sampler_OceanSlope0, BandUV(xz, 1)) * _BandWeight.y;
-                float4 band2 = SAMPLE_TEXTURE2D(_OceanSlope2, sampler_OceanSlope0, BandUV(xz, 2)) * _BandWeight.z;
-                float4 band3 = SAMPLE_TEXTURE2D(_OceanSlope3, sampler_OceanSlope0, BandUV(xz, 3)) * _BandWeight.w;
+                float4 raw0 = SAMPLE_TEXTURE2D(_OceanSlope0, sampler_OceanSlope0, BandUV(xz, 0));
+                float4 raw1 = SAMPLE_TEXTURE2D(_OceanSlope1, sampler_OceanSlope0, BandUV(xz, 1));
+                float4 raw2 = SAMPLE_TEXTURE2D(_OceanSlope2, sampler_OceanSlope0, BandUV(xz, 2));
+                float4 raw3 = SAMPLE_TEXTURE2D(_OceanSlope3, sampler_OceanSlope0, BandUV(xz, 3));
 
-                float2 largeSlope = band0.rg + band1.rg; // 大尺度主波坡度
-                float2 fineSlope = band2.rg + band3.rg;  // 高频细节碎浪坡度
+                float2 largeSlope = raw0.rg * _BandWeight.x + raw1.rg * _BandWeight.y;
+                float2 fineSlope = raw2.rg * _BandWeight.z + raw3.rg * _BandWeight.w;
                 // 两组非正交余弦波在远处轻度调制大波坡度占比，弱化大面积海面的周期平铺感
                 float variation = 0.5 + 0.5 * cos(dot(xz, kNormalModFreqA)) * cos(dot(xz, kNormalModFreqB));
                 float fadeIn = 1.0 - exp(-distanceWS / kNormalVariationDistance);
                 float detailFade = exp(-distanceWS / max(1.0, _DetailDistance));
+                float largeBlend = 1.0 - variation * _NormalVariation * fadeIn;
 
                 OceanSample surface;
-                surface.slope = lerp(largeSlope + fineSlope, fineSlope, variation * _NormalVariation * fadeIn)
-                    * (_NormalStrength * detailFade);
-                float waveFoam = band0.a + band1.a + band2.a + band3.a;
+                surface.slope = (largeSlope * largeBlend + fineSlope) * (_NormalStrength * detailFade);
+
+                // 二阶矩减去衰减后的平均坡度平方，保留 Mip 滤波和大波去平铺损失的能量。
+                float largeScale2 = (detailFade * largeBlend) * (detailFade * largeBlend);
+                float fineScale2 = detailFade * detailFade;
+                float4 weight2 = _BandWeight * _BandWeight;
+                float v0 = weight2.x * max(0.0, raw0.b - largeScale2 * dot(raw0.rg, raw0.rg));
+                float v1 = weight2.y * max(0.0, raw1.b - largeScale2 * dot(raw1.rg, raw1.rg));
+                float v2 = weight2.z * max(0.0, raw2.b - fineScale2 * dot(raw2.rg, raw2.rg));
+                float v3 = weight2.w * max(0.0, raw3.b - fineScale2 * dot(raw3.rg, raw3.rg));
+                surface.slopeVariance = (v0 + v1 + v2 + v3) * (_NormalStrength * _NormalStrength);
+
+                float waveFoam = raw0.a * _BandWeight.x + raw1.a * _BandWeight.y
+                    + raw2.a * _BandWeight.z + raw3.a * _BandWeight.w;
                 surface.foam = saturate(waveFoam * _FoamOpacity) * exp(-distanceWS / max(1.0, _FoamDistance));
                 return surface;
             }
@@ -290,7 +304,8 @@ Shader "Water/FFT Ocean"
 
             // 综合计算单像素的受光水体颜色与白沫合成：
             // 能量守恒组合 (1 - F) * 散射 + F * 环境反射 + 太阳 Beckmann/Smith 高光，最后叠受光泡沫。
-            float3 EvaluateLitWater(Varyings input, float2 screenUV, float3 normal, float3 view, float foam)
+            float3 EvaluateLitWater(Varyings input, float2 screenUV, float3 normal, float3 view, float foam,
+                float slopeVariance)
             {
                 // 获取主方向光（太阳）及其阴影衰减
                 Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
@@ -298,8 +313,11 @@ Shader "Water/FFT Ocean"
                 float nl = saturate(dot(normal, sun.direction));
                 float visibility = sun.shadowAttenuation * sun.distanceAttenuation;
 
-                // 泡沫覆盖区表面更粗糙，同时预计算粗糙度相关的菲涅尔公共项供视线与半程向量复用
-                float roughness = clamp(_Roughness + foam * _FoamRoughness, 0.04, 1.0);
+                // 将未解析坡度方差加到泡沫调制后的基础粗糙度平方，统一驱动高光、菲涅尔和反射。
+                float baseRoughness = clamp(_Roughness + foam * _FoamRoughness, 0.04, 1.0);
+                float roughnessSq = clamp(baseRoughness * baseRoughness
+                    + slopeVariance * _VarianceRoughnessStrength, 0.0016, 1.0);
+                float roughness = sqrt(roughnessSq);
                 float roughnessRoot = sqrt(roughness);
                 float fresnelExponent = 5.0 * exp(-kFresnelRoughnessFade * roughness);
                 float grazingScale = (1.0 - kWaterF0) /
@@ -353,9 +371,7 @@ Shader "Water/FFT Ocean"
             #if defined(_DEBUG_MODE_WORLDNORMAL)
                 return half4(normal * 0.5 + 0.5, 1.0);
             #elif defined(_DEBUG_MODE_SLOPEVARIANCE)
-                // F003 将以 LEAN 计算的未解析坡度方差替换该占位值。
-                float slopeVariance = 0.0;
-                return half4(saturate(slopeVariance * 4.0).xxx, 1.0);
+                return half4(saturate(surface.slopeVariance * 4.0).xxx, 1.0);
             #elif defined(_DEBUG_MODE_FOAMMASK)
                 return half4(surface.foam, contactContribution, finalFoam, 1.0);
             #elif defined(_DEBUG_MODE_REFRACTIONDEPTH)
@@ -370,7 +386,7 @@ Shader "Water/FFT Ocean"
                 return half4(detailFade, displacementFade, foamFade, 1.0);
             #else
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
-                float3 water = EvaluateLitWater(input, screenUV, normal, view, finalFoam);
+                float3 water = EvaluateLitWater(input, screenUV, normal, view, finalFoam, surface.slopeVariance);
             #if defined(_DEBUG_MODE_SCATTERSPLIT) || defined(_DEBUG_MODE_SPECULAR)
                 return half4(water, 1.0);
             #else
