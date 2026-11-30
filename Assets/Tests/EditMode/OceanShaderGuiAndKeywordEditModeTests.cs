@@ -6,6 +6,7 @@ using Water.Editor;
 public sealed class OceanShaderGuiAndKeywordEditModeTests
 {
     private const string ReceiveShadowsOffKeyword = "_RECEIVE_SHADOWS_OFF";
+    private const string FoamDetailKeyword = "_OCEAN_FOAM_DETAIL";
     private static readonly string[] DebugKeywords =
     {
         "_DEBUG_MODE_WORLDNORMAL",
@@ -26,7 +27,8 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
             "_CrestScatter", "_ViewScatter", "_LightScatter", "_AmbientScatter", "_ReflectionStrength", "_SunSpecular",
             "_Roughness", "_FoamRoughness", "_VarianceRoughnessStrength", "_NormalStrength", "_NormalVariation",
             "_FoamOpacity", "_ContactFoam", "_ContactWidth", "_DetailDistance", "_FoamDistance", "_FogDistance",
-            "_ReceiveShadows", "_DebugMode"
+            "_ReceiveShadows", "_DebugMode", "_UseFoamDetail", "_FoamDetailTex", "_FoamDetailTiling",
+            "_FoamDetailStrength", "_FoamEdgeSoftness", "_FoamFlowSpeed"
         };
 
         var material = new Material(FindOceanShader());
@@ -40,6 +42,7 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
             Assert.That(material.GetFloat("_ReceiveShadows"), Is.EqualTo(1f));
             Assert.That(material.GetFloat("_VarianceRoughnessStrength"), Is.EqualTo(1f));
             Assert.That(material.GetFloat("_DebugMode"), Is.Zero);
+            Assert.That(material.GetFloat("_UseFoamDetail"), Is.Zero);
         }
         finally
         {
@@ -92,6 +95,28 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
                         $"Debug mode {mode}, keyword {DebugKeywords[i]}");
                 }
             }
+        }
+        finally
+        {
+            Object.DestroyImmediate(material);
+        }
+    }
+
+    [TestCase(0f, false)]
+    [TestCase(0.49f, false)]
+    [TestCase(0.5f, true)]
+    [TestCase(1f, true)]
+    public void FFTOceanShaderGUI_SyncKeywords_SyncsLocalFoamDetailKeyword(float value, bool enabled)
+    {
+        Shader shader = FindOceanShader();
+        LocalKeyword keyword = AssertLocalKeyword(shader.keywordSpace, FoamDetailKeyword);
+        var material = new Material(shader);
+        try
+        {
+            material.SetKeyword(in keyword, !enabled);
+            material.SetFloat("_UseFoamDetail", value);
+            FFTOceanShaderGUI.SyncKeywords(material);
+            Assert.That(material.IsKeywordEnabled(in keyword), Is.EqualTo(enabled));
         }
         finally
         {

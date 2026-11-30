@@ -1,13 +1,13 @@
 # CURRENT_TASK.md｜Unity 双 Agent 执行任务单（Stage A 派发 Codex · 已签发执行）
 
-> 本任务单由 **Antigravity（Neon 主窗口）** 签发。**Codex** 在 Stage A 独持写令牌，须严格按本契约编写 Compute Shader、主海洋 Shader、检视器分组与 EditMode 自动化测试，完成后写回 `docs/exec-plans/active/EXECUTION_REPORT.md` 并交回写令牌。
+> 本任务单由 **Antigravity（Neon 主窗口）** 签发。**Codex** 在 Stage A 独持写令牌，须严格按本契约编写 Shader、自定义 `ShaderGUI`、无缝泡沫程序化生成工具与 EditMode 测试，完成后写回 `docs/exec-plans/active/EXECUTION_REPORT.md` 并交回写令牌。
 
 ## 1. 任务元信息
 
-- **Feature ID**：`F003`
-- **任务标题**：`_SlopeAndJacobian.b` LEAN / Toksvig 远景高光抗锯齿与波峰斜率去 `abs` 修正（`BL-A01`）
+- **Feature ID**：`F004`
+- **任务标题**：平铺白沫网纹细节贴图阈值腐蚀与航标接触泡沫颗粒感升级（`BL-A02`）
 - **分层阶段**：`pass1-logic`
-- **里程碑标记（`is_milestone`）**：`true`（完成后触发 Neon 里程碑插审与 **闸门 2**）— 理由：变更 `_SlopeAndJacobian.b` GPU 纹理通道语义（由未读的原始 Jacobian 变更为坡度二阶矩 $s_x^2 + s_z^2$）并升级核心高光 BRDF 粗糙度抗锯齿模型
+- **里程碑标记（`is_milestone`）**：`false` — 理由：材质片元局部关键字增强与 Editor 程序化贴图工具，不改 Compute 通道语义、不改 URP 管线设置
 - **视觉与试玩要求**：`requires_visual_review`: `true` ｜ `requires_playtest_gate`: `false` ｜ `probe_mode`: `editmode_simulate`
 - **当前轮次**：`Round 1 / 2`
 - **参考真相文件**：
@@ -19,117 +19,121 @@
 
 ## 2. 本单目标（Goal）
 
-1. 升级 `Assets/Shader/InitialSpectrum.compute`（**严禁 UTF-8 BOM**）：
-   - 在 `CS_AssembleOceanMaps` 中去除波峰斜率分母的 `abs(...)`，改为 `float2 slope = heightSlope / max(0.25f, 1.0f + scaledHorizontalGradient);` 恢复真实尖锐波峰法线且防止折叠奇点；
-   - 将坡度二阶矩 `float slopeSecondMoment = min(dot(slope, slope), 16.0f);` 写入闲置的 `_SlopeAndJacobian.b` 通道（保持 `jacobian` 与时域泡沫演化逻辑不变，且保持 `FFTOceanPreview.shader` 兼容）。
-2. 升级 `Assets/Shader/FFTOcean.shader`（**严禁 UTF-8 BOM**）：
-   - 新增 `_VarianceRoughnessStrength ("Variance Roughness (LEAN)", Range(0, 2)) = 1.0` 并纳入 `UnityPerMaterial` CBUFFER；
-   - 在 `SampleOceanSurface` 按 4 波段逐层计算 Mip 滤波损失 + `detailFade`/空间调制压平转移的未解析坡度方差 `slopeVariance`，在 `EvaluateLitWater` 中按能量守恒平方和公式驱动 Beckmann/Smith 高光粗糙度、粗糙度菲涅尔与环境反射模糊度，彻底消除远海地平线亮白反光带；
-   - 接入真实 `surface.slopeVariance` 到 `_DEBUG_MODE_SLOPEVARIANCE` 视图（替换 `F002` 的黑色占位）。
-3. 更新 `Assets/Editor/FFTOceanShaderGUI.cs`：将 `_VarianceRoughnessStrength` 归入 `Roughness & Normals` 折叠组，并在 `SyncKeywords` 入口补空引用防护。
-4. 补齐自动化测试：更新 `OceanShaderGuiAndKeywordEditModeTests.cs` 并新建 `Assets/Tests/EditMode/OceanLeanVarianceEditModeTests.cs`，实测验证 Mip 0 二阶矩精度与高 Mip 正方差产出。
+1. 升级 `Assets/Shader/FFTOcean.shader`（**严禁 UTF-8 BOM**）：
+   - 在本地片元关键字 `#pragma shader_feature_local_fragment _OCEAN_FOAM_DETAIL` 下接入平铺无缝泡沫网纹细节贴图 `_FoamDetailTex`（`R = 气泡网纹筋络`，`G = 细碎微泡颗粒`），关闭时**零额外采样与零开销**；
+   - 使用双尺度非整数倍世界空间 UV（基于 `input.restPosition` 防波浪滑动 + 柔和漂移）对 Jacobian 白沫边缘做**阈值腐蚀（Threshold Erosion）**，将均匀白雾状拖尾转为自然碎裂的气泡蕾丝网纹；
+   - 同步增强航标/岸边接触泡沫颗粒感（保留紧贴入水线的锐利泡环并让外缘自然破碎成网纹颗粒）。
+2. 更新 `Assets/Editor/FFTOceanShaderGUI.cs`：将新增的泡沫细节参数归入 `Foam & Contact` 折叠组，并在 `SyncKeywords` 中精确同步 `_OCEAN_FOAM_DETAIL` 本地关键字。
+3. 新建 `Assets/Editor/OceanFoamTextureGenerator.cs`（命名空间 `Water.Editor`）：提供确定性、周期无缝（Torus 域）的程序化泡沫网纹纹理生成工具与 `[MenuItem("Tools/Water/Generate Procedural Foam Detail Texture")]` 菜单（**Stage A 严禁执行菜单产出 `.png`/`.meta` 资产，资产生成与材质装配由 Stage B Antigravity 在 EditMode 完成**）。
+4. 补齐自动化测试：更新 `OceanShaderGuiAndKeywordEditModeTests.cs` 并新建 `Assets/Tests/EditMode/OceanFoamDetailEditModeTests.cs`，验证 `_OCEAN_FOAM_DETAIL` 关键字同步与程序化生成纹理的动态范围和四边无缝周期连续性。
 
 ## 3. 范围、资产隔离与严禁触碰清单（Scope & Non-goals）
 
-### 允许改动（Scope — 仅限 Compute、Shader、Editor GUI 与 EditMode 测试）
-- 修改：`Assets/Shader/InitialSpectrum.compute`
+### 允许改动（Scope — 仅限 Shader、Editor C# 与 EditMode 测试）
 - 修改：`Assets/Shader/FFTOcean.shader`
 - 修改：`Assets/Editor/FFTOceanShaderGUI.cs`
+- 新建：`Assets/Editor/OceanFoamTextureGenerator.cs`
 - 修改：`Assets/Tests/EditMode/OceanShaderGuiAndKeywordEditModeTests.cs`
-- 新建：`Assets/Tests/EditMode/OceanLeanVarianceEditModeTests.cs`
+- 新建：`Assets/Tests/EditMode/OceanFoamDetailEditModeTests.cs`
 - 写回：`docs/exec-plans/active/EXECUTION_REPORT.md`
 
 ### 严禁触碰（Non-goals & Unity 硬红线）
-- **严禁手改任何 `.unity` / `.prefab` / `.mat` / `.asset` 原生 YAML 文件**（含 `Water_FFTOcean.mat`）。
-- **严禁手建、删改或伪造任何 `.meta` 文件**（由 Stage B Unity `refresh_unity` 自动生成）。
+- **严禁手改任何 `.unity` / `.prefab` / `.mat` / `.asset` / `.png` 资产**（尤其严禁在 Stage A 生成 `OceanFoamDetail.png` 或修改 `Water_FFTOcean.mat`）。
+- **严禁手建、删改或伪造任何 `.meta` 文件**。
 - **严禁执行 `git commit` 或 `git push`**。
-- **严禁改动 `Assets/Scripts/` 运行时 C# 文件**，严禁提前改白沫细节贴图（`F004`）、浅水折射（`F005`）或 5 项全局接口（`F006`）。
-- **严禁在 `.compute` / `.shader` 文件头写入 UTF-8 BOM**。
+- **严禁改动 `Assets/Shader/InitialSpectrum.compute`、`Assets/Shader/FFTOceanAtmosphere.hlsl`、`Assets/Shader/FFTOceanSky.shader` 或 `Assets/Scripts/` 下任何运行时脚本**。
+- **严禁在 `.shader` 文件头写入 UTF-8 BOM**。
 
-## 4. 已核验数学与通道契约（按 `URP_14_API_CONTRACTS.md` §4.1 执行）
+## 4. 具体实现契约
 
-### 4.1 `Assets/Shader/InitialSpectrum.compute` (`CS_AssembleOceanMaps`)
-```hlsl
-// 去除 abs 恢复波峰压缩处更陡峭的真实斜率，同时用 max(0.25f, ...) 防止波峰折叠处除零或法线翻转
-float2 slope = heightSlope / max(0.25f, 1.0f + scaledHorizontalGradient);
-// 将坡度二阶矩 sx^2 + sz^2 钳制在 16 以内（兼顾 ARGBHalf 动态范围与极端离群点抑制）写入 .b 通道
-float slopeSecondMoment = min(dot(slope, slope), 16.0f);
-_DisplacementAndFoam[id.xy] = float4(horizontal.x, height, horizontal.y, foam);
-_SlopeAndJacobian[id.xy] = float4(slope, slopeSecondMoment, foam);
-```
-- 同步更新文件头注释中 `_SlopeAndJacobian` 的通道说明（`RG = 修正坡度, B = 坡度二阶矩 min(sx²+sz², 16), A = 泡沫`）。
-- `jacobian` 与 `compression` / `_FoamHistory` 演化逻辑保持完全不变。
-
-### 4.2 `Assets/Shader/FFTOcean.shader`
-1. **属性与 CBUFFER**：
-   - Properties（紧接 `_FoamRoughness` 后）：
-     `_VarianceRoughnessStrength ("Variance Roughness (LEAN)", Range(0, 2)) = 1.0`
-   - `CBUFFER_START(UnityPerMaterial)`：补入 `float _VarianceRoughnessStrength;`（总计 36 Props / 28 CBUFFER 成员，**不新增任何 Shader Keyword / 变体**，理论变体数仍为 `128`）。
-2. **`OceanSample` 与 `SampleOceanSurface`**：
-   - `OceanSample` 新增 `float slopeVariance;`。
-   - **重要**：采样原始 `raw0..3 = SAMPLE_TEXTURE2D(_OceanSlope0..3, sampler_OceanSlope0, BandUV(xz, i));` 时，`.b` 通道是**二阶矩**，必须按权重的**平方** $w_i^2$ 缩放（严禁按线性 $w_i$ 缩放！）。
-   - 同时覆盖 Mip 滤波损失与 `detailFade` / 远距空间调制压平转移，保证近景 Mip 0 无多余粗糙度、远海地平线自然获得完整波浪坡度方差：
+### 4.1 `Assets/Shader/FFTOcean.shader`
+1. **Properties 新增与 `UnityPerMaterial` CBUFFER**：
+   - Properties（归入泡沫区，保持既有全部 36 项属性名与默认值 100% 不变）：
+     - `[Toggle(_OCEAN_FOAM_DETAIL)] _UseFoamDetail ("Enable Foam Detail Texture", Float) = 0`
+     - `_FoamDetailTex ("Foam Detail (R=Web, G=Bubbles)", 2D) = "white" {}`
+     - `_FoamDetailTiling ("Foam Detail Tiling", Range(0.02, 1.0)) = 0.14`
+     - `_FoamDetailStrength ("Foam Detail Erosion", Range(0, 1)) = 0.72`
+     - `_FoamEdgeSoftness ("Foam Edge Softness", Range(0.02, 0.5)) = 0.18`
+     - `_FoamFlowSpeed ("Foam Drift Speed", Range(0, 0.2)) = 0.03`
+   - 声明纹理与采样器：
+     `TEXTURE2D(_FoamDetailTex); SAMPLER(sampler_FoamDetailTex);`
+   - `CBUFFER_START(UnityPerMaterial)` 新增：
+     `float4 _FoamDetailTex_ST;`
+     `float _UseFoamDetail, _FoamDetailTiling, _FoamDetailStrength, _FoamEdgeSoftness, _FoamFlowSpeed;`
+   - Pragma 新增（紧随既有 local fragment pragmas）：
+     `#pragma shader_feature_local_fragment _OCEAN_FOAM_DETAIL`
+     （此时 `UniversalForward` 理论本地变体数为 `128 × 2 = 256`，发布构建自动裁剪未用本地关键字；静态审计口径为 `--max-variants 256 --strict`。）
+2. **双尺度网纹采样与阈值腐蚀逻辑（全部包裹于 `#if defined(_OCEAN_FOAM_DETAIL)` 内，关闭时零指令、零纹理采样）**：
+   - 新增辅助函数 `float SampleFoamDetailPattern(float2 restXZ)`：
      ```hlsl
-     float4 raw0 = SAMPLE_TEXTURE2D(_OceanSlope0, sampler_OceanSlope0, BandUV(xz, 0));
-     float4 raw1 = SAMPLE_TEXTURE2D(_OceanSlope1, sampler_OceanSlope0, BandUV(xz, 1));
-     float4 raw2 = SAMPLE_TEXTURE2D(_OceanSlope2, sampler_OceanSlope0, BandUV(xz, 2));
-     float4 raw3 = SAMPLE_TEXTURE2D(_OceanSlope3, sampler_OceanSlope0, BandUV(xz, 3));
-
-     float2 largeSlope = raw0.rg * _BandWeight.x + raw1.rg * _BandWeight.y;
-     float2 fineSlope = raw2.rg * _BandWeight.z + raw3.rg * _BandWeight.w;
-     float variation = 0.5 + 0.5 * cos(dot(xz, kNormalModFreqA)) * cos(dot(xz, kNormalModFreqB));
-     float fadeIn = 1.0 - exp(-distanceWS / kNormalVariationDistance);
-     float detailFade = exp(-distanceWS / max(1.0, _DetailDistance));
-     float largeBlend = 1.0 - variation * _NormalVariation * fadeIn;
-
-     OceanSample surface;
-     surface.slope = (largeSlope * largeBlend + fineSlope) * (_NormalStrength * detailFade);
-
-     float largeScale2 = (detailFade * largeBlend) * (detailFade * largeBlend);
-     float fineScale2 = detailFade * detailFade;
-     float4 w2 = _BandWeight * _BandWeight;
-     float v0 = w2.x * max(0.0, raw0.b - largeScale2 * dot(raw0.rg, raw0.rg));
-     float v1 = w2.y * max(0.0, raw1.b - largeScale2 * dot(raw1.rg, raw1.rg));
-     float v2 = w2.z * max(0.0, raw2.b - fineScale2 * dot(raw2.rg, raw2.rg));
-     float v3 = w2.w * max(0.0, raw3.b - fineScale2 * dot(raw3.rg, raw3.rg));
-     surface.slopeVariance = (v0 + v1 + v2 + v3) * (_NormalStrength * _NormalStrength);
-
-     float waveFoam = raw0.a * _BandWeight.x + raw1.a * _BandWeight.y + raw2.a * _BandWeight.z + raw3.a * _BandWeight.w;
-     surface.foam = saturate(waveFoam * _FoamOpacity) * exp(-distanceWS / max(1.0, _FoamDistance));
+     #if defined(_OCEAN_FOAM_DETAIL)
+     float SampleFoamDetailPattern(float2 restXZ)
+     {
+         float drift = _Time.y * _FoamFlowSpeed;
+         float2 uvA = restXZ * _FoamDetailTiling + float2(0.07, 0.04) * drift;
+         float2 uvB = restXZ * (_FoamDetailTiling * 2.37) + float2(-0.05, 0.09) * drift;
+         half2 sampleA = SAMPLE_TEXTURE2D(_FoamDetailTex, sampler_FoamDetailTex, uvA).rg;
+         half2 sampleB = SAMPLE_TEXTURE2D(_FoamDetailTex, sampler_FoamDetailTex, uvB).rg;
+         return saturate(sampleA.r * 0.65 + sampleB.r * 0.35 + (sampleB.g - 0.5) * 0.35);
+     }
+     #endif
      ```
-   - 注意代数等价检查：`lerp(largeSlope + fineSlope, fineSlope, t) == largeSlope * (1 - t) + fineSlope`，与旧公式 100% 连续一致。
-3. **`EvaluateLitWater` 有效粗糙度**：
-   ```hlsl
-   float baseRoughness = clamp(_Roughness + foam * _FoamRoughness, 0.04, 1.0);
-   float roughnessSq = clamp(baseRoughness * baseRoughness + slopeVariance * _VarianceRoughnessStrength, 0.0016, 1.0);
-   float roughness = sqrt(roughnessSq);
-   ```
-   - 当 `_VarianceRoughnessStrength == 0` 时，精确退化为 `baseRoughness`（便于 A/B 对比诊断）。
-   - 该 `roughness` 同步驱动 `Beckmann(nh, roughness)`、`SmithLambda(..., roughness)`、粗糙度菲涅尔（`fresnelExponent` / `grazingScale`）与环境反射 `roughnessRoot = sqrt(roughness)`。
-4. **Debug View 接线**：
-   - `_DEBUG_MODE_SLOPEVARIANCE` 改为输出 `half4(saturate(surface.slopeVariance * 4.0).xxx, 1.0)`。
+   - 在 `Frag` / `EvaluateContactFoam` 中（仅采一次 `SampleFoamDetailPattern(input.restPosition)`，同时复用于波浪白沫与接触泡沫，避免重复采样）：
+     - **波浪白沫阈值腐蚀**（保持 `surface.foam == 0` 处严格为 0，薄边缘被腐蚀为清晰网纹，厚波峰核保留丰富微泡孔隙）：
+       ```hlsl
+       #if defined(_OCEAN_FOAM_DETAIL)
+       float foamPattern = SampleFoamDetailPattern(input.restPosition);
+       float softness = max(0.02, _FoamEdgeSoftness);
+       float waveThreshold = saturate(1.0 - surface.foam);
+       float erodedWave = smoothstep(waveThreshold - softness, waveThreshold + softness, foamPattern)
+           * saturate(surface.foam * 2.2);
+       surface.foam = lerp(surface.foam, erodedWave, _FoamDetailStrength);
+       #endif
+       ```
+     - **接触泡沫颗粒感升级**（紧贴航标入水线保留清晰泡环，外缘经网纹腐蚀自然散开，杜绝呆板等宽白边）：
+       ```hlsl
+       // contactBase 为原有平滑深度掩码 ∈ [0, 1]
+       #if defined(_OCEAN_FOAM_DETAIL)
+       float contactThreshold = saturate(1.0 - contactBase);
+       float erodedContact = smoothstep(contactThreshold - softness, contactThreshold + softness, foamPattern)
+           * saturate(contactBase * 2.0);
+       float innerRing = smoothstep(0.65, 0.98, contactBase);
+       float shapedContact = lerp(contactBase, saturate(max(erodedContact, innerRing * (0.45 + 0.55 * foamPattern))), _FoamDetailStrength);
+       #else
+       float shapedContact = contactBase;
+       #endif
+       ```
+     - 保持 `contactContribution = shapedContact * _ContactFoam * lerp(0.25, 1.0, foamDetail)` 与 `finalFoam = saturate(surface.foam + contactContribution)`，并继续兼容 `_DEBUG_MODE_FOAMMASK`（R=waveFoam, G=contactContribution, B=finalFoam）。
+     - **关闭 `_OCEAN_FOAM_DETAIL` 时**：编译产物与 `F003` 保持完全等价（零额外采样、零视觉偏移）。
 
-### 4.3 `Assets/Editor/FFTOceanShaderGUI.cs`
-- 在 `Roughness & Normals` 分组中加入 `_VarianceRoughnessStrength`（排在 `_FoamRoughness` 之后）。
-- 在 `SyncKeywords(Material material)` 开头补充空保护：`if (material == null || material.shader == null) return;`。
+### 4.2 `Assets/Editor/FFTOceanShaderGUI.cs`
+- 在 `Foam & Contact` 分组中补充：`_UseFoamDetail`、`_FoamDetailTex`、`_FoamDetailTiling`、`_FoamDetailStrength`、`_FoamEdgeSoftness`、`_FoamFlowSpeed`。
+- `_UseFoamDetail` 使用与 `_ReceiveShadows` 一致的自定义 `Toggle` 绘制（避免内置 `[Toggle(...)]` 绘制器与手动 `SyncKeywords` 冲突），在 `SyncKeywords(Material material)` 中同步 `_OCEAN_FOAM_DETAIL`（`material.GetFloat("_UseFoamDetail") >= 0.5f` 时开启，否则关闭）。
+- 当 `_UseFoamDetail` 关闭时，仍可在折叠组内折叠/灰显细节参数或正常显示并提示启用开关，使用 `materialEditor.TexturePropertySingleLine` 或 `materialEditor.ShaderProperty`（严禁调用过时 API）。
+
+### 4.3 `Assets/Editor/OceanFoamTextureGenerator.cs`（命名空间 `Water.Editor`）
+- 提供确定性纯 C# 生成器，**100% 周期无缝（Torus 域取模距离）**：
+  - `public static Texture2D GenerateSeamlessFoamTexture(int size = 512, int seed = 2026)`：
+    - `size` 钳制至合法范围（如 `[32, 1024]`）；
+    - **R 通道（海沫蕾丝网纹）**：2–3 层周期无缝 Worley Cellular 边距离（`F2 - F1`）经轻度周期 Domain Warp 扭曲后转为锐利网纹筋络（细丝亮、泡腔暗，兼顾大泡孔 ~10 格与中泡网 ~24 格），再做分位数/区间拉伸使直方图饱满（覆盖接近 `[0, 1]`，不过白也不全黑）；
+    - **G 通道（细碎微泡颗粒）**：高频周期无缝 Worley / 泡点噪声（~44 格 + 88 格），用于打破平直边缘；
+    - **B 通道**：`saturate(r * 0.7f + g * 0.3f)` 便于 Project 面板直观预览；**A = 1**；
+    - 返回 `Texture2D(size, size, TextureFormat.RGBA32, mipChain: true, linear: true)`（`wrapMode = TextureWrapMode.Repeat`, `filterMode = FilterMode.Trilinear`）。
+  - `public static string GenerateAndImportDefaultAsset(string assetPath = "Assets/Shader/Textures/OceanFoamDetail.png", int size = 512, int seed = 2026)`：
+    - 自动创建父目录，写出 PNG 后调用 `AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate)`，通过 `AssetImporter.GetAtPath(assetPath) as TextureImporter` 设为：`textureType = TextureImporterType.Default`、`sRGBTexture = false`、`wrapMode = TextureWrapMode.Repeat`、`mipmapEnabled = true`、`filterMode = FilterMode.Trilinear`、`anisoLevel = 4`、`maxTextureSize = size`，并 `SaveAndReimport()`；返回 `assetPath`；注意 `finally` 中 `Object.DestroyImmediate(tex)` 防编辑器内存泄漏。
+  - `[MenuItem("Tools/Water/Generate Procedural Foam Detail Texture")]` 调用 `GenerateAndImportDefaultAsset()` 并打印一条清晰日志。
 
 ### 4.4 自动化测试要求
-- **`OceanShaderGuiAndKeywordEditModeTests.cs`**：补充断言 `_VarianceRoughnessStrength` 存在且默认值为 `1.0f`。
-- **`Assets/Tests/EditMode/OceanLeanVarianceEditModeTests.cs`**（归属 `Water.Tests.EditMode`）：
-  1. `ComputeShader_SlopeSecondMoment_MatchesMip0AndProducesPositiveVarianceAtCoarseMip`：
-     - 若硬件支持 Compute + `ARGBFloat`/`RFloat` 随机写 + `AsyncGPUReadback` 且能加载 `Assets/Shader/InitialSpectrum.compute`，创建临时单波段 `InitialSpectrumGenerator`（`resolution = 32`，`lengthScale = 32f`，`filterOceanMaps = true`，`waveSharpness = Vector2.one`，`seed = 2026`）调用 `SimulateDeterministic(2.5d, 2)`；
-     - 读回 `SlopeAndJacobian` 的 **Mip 0**（支持 `ARGBHalf` 经 `Mathf.HalfToFloat` 解包或 `ARGBFloat` 直接读 `float`）：断言所有纹素有限、`b >= 0f`、`b <= 16.05f`，且每个纹素 `b` 与 `Mathf.Min(sx * sx + sz * sz, 16f)` 误差在半浮点合理容差内（如 `<= 0.05f`）；
-     - 读回 **Mip 3**（`4×4`）：断言所有纹素有限，且平均未解析方差 `mean(max(0, b - (sx^2 + sz^2))) > 1e-4f`（证明 Mipmap 滤波确实产出了严格为正的 LEAN 次像素方差）；
-     - `finally` 中销毁临时 GameObject 确保无 RT 泄漏。
+- **`OceanShaderGuiAndKeywordEditModeTests.cs`**：补充验证新增 6 项泡沫属性、`_OCEAN_FOAM_DETAIL` 位于 `shader.keywordSpace`，以及 `FFTOceanShaderGUI.SyncKeywords` 在 `_UseFoamDetail = 0 / 1` 下的精确切换。
+- **`Assets/Tests/EditMode/OceanFoamDetailEditModeTests.cs`**（归属 `Water.Tests.EditMode`）：
+  1. `GenerateSeamlessFoamTexture_HasRichDynamicRangeAndPeriodicBorders`：
+     - 调用 `OceanFoamTextureGenerator.GenerateSeamlessFoamTexture(128, 2026)`（在 `try/finally` 中 `Object.DestroyImmediate`）；
+     - 断言尺寸为 `128×128`，R 与 G 通道均值处于合理区间（例如 `0.15 ~ 0.85`）、动态范围 `max - min > 0.5`（非纯白/纯黑退化图）；
+     - 断言四边无缝连续性：比较第 `0` 列与第 `127` 列、第 `0` 行与第 `127` 行的平均绝对色差，应显著小于随机行/列差值或严格符合相邻纹素渐变阈值（且验证同种子两次生成逐像素完全一致，保证 100% 确定性！）。
 
 ## 5. Codex 提交门槛（Definition of Done）
 
-- [ ] 改动严格落在允许列表内，`git status` 确认零 `.unity`/`.prefab`/`.mat`/`.asset`/`.meta`/Runtime `.cs` 违规修改，未执行 `git commit`
-- [ ] 运行 `python C:\Users\33749\.gemini\config\skills\ta-shader-dev\scripts\shader_static_audit.py Assets/Shader --max-variants 128 --strict` 确认 **0 Error / 0 Warning**、无 UTF-8 BOM
-- [ ] 运行 `python C:\Users\33749\.gemini\config\skills\ta-shader-dev\scripts\shader_static_audit.py Assets/Shader/InitialSpectrum.compute --compile-probe fxc --profile cs_5_0` 确认 6 个 Kernel 全部编译通过
-- [ ] `OceanLeanVarianceEditModeTests.cs` 与 `FFTOceanShaderGUI.cs` 通过离线编译且自查无警告
-- [ ] 将改动清单、自查结果与 Stage B 验收指引写入 `docs/exec-plans/active/EXECUTION_REPORT.md`（状态 `READY_FOR_REVIEW`）并交回写令牌
-
-## 6. 阻塞与上报红线（Escalation Rule）
-
-- 若发现任何需修改 `.mat` 资产、Compute 寄存器/共享内存超限或与 `ARCHITECTURE.md` 冲突之处：**立即停止编码**，在 `EXECUTION_REPORT.md` 标为 `BLOCKED` 并给 2 套可选方案。
+- [ ] 改动严格落在允许列表内，`git status` 确认零 `.unity`/`.prefab`/`.mat`/`.asset`/`.png`/`.meta`/`.compute`/Runtime `.cs` 违规修改，未执行 `git commit`
+- [ ] 运行 `python C:\Users\33749\.gemini\config\skills\ta-shader-dev\scripts\shader_static_audit.py Assets/Shader --max-variants 256 --strict` 确认 **0 Error / 0 Warning**、无 UTF-8 BOM
+- [ ] 离线编译全部 256 个片元变体（确认 `_OCEAN_FOAM_DETAIL` 关闭时与 `F003` 指令等价）及全部 C# 新增/修改文件零诊断
+- [ ] 将改动清单、自查结果与 Stage B 装配/验收指引写入 `docs/exec-plans/active/EXECUTION_REPORT.md`（状态 `READY_FOR_REVIEW`）并交回写令牌

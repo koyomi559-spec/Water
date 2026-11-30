@@ -38,6 +38,12 @@ Shader "Water/FFT Ocean"
         _FoamOpacity ("Whitecap Strength", Range(0, 2)) = 0.72               // 波峰 Jacobian 白沫不透明度缩放
         _ContactFoam ("Contact Foam Strength", Range(0, 1)) = 0.8            // 物体入水线接触泡沫强度
         _ContactWidth ("Contact Foam Depth", Range(0.05, 4)) = 1.2           // 接触泡沫过渡深度宽度（米）
+        [Toggle(_OCEAN_FOAM_DETAIL)] _UseFoamDetail ("Enable Foam Detail Texture", Float) = 0
+        _FoamDetailTex ("Foam Detail (R=Web, G=Bubbles)", 2D) = "white" {}
+        _FoamDetailTiling ("Foam Detail Tiling", Range(0.02, 1.0)) = 0.14
+        _FoamDetailStrength ("Foam Detail Erosion", Range(0, 1)) = 0.72
+        _FoamEdgeSoftness ("Foam Edge Softness", Range(0.02, 0.5)) = 0.18
+        _FoamFlowSpeed ("Foam Drift Speed", Range(0, 0.2)) = 0.03
         _DetailDistance ("Normal Detail Distance", Float) = 280              // 法线细节随距离指数衰减的特征距离（米）
         _FoamDistance ("Foam Distance", Float) = 250                         // 波浪白沫随距离指数衰减的特征距离（米）
         _FogDistance ("Horizon Fog Distance", Float) = 420                   // 远海地平线雾化特征距离（米）
@@ -79,6 +85,7 @@ Shader "Water/FFT Ocean"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma shader_feature_local_fragment _RECEIVE_SHADOWS_OFF
             #pragma shader_feature_local_fragment _ _DEBUG_MODE_WORLDNORMAL _DEBUG_MODE_SLOPEVARIANCE _DEBUG_MODE_FOAMMASK _DEBUG_MODE_SCATTERSPLIT _DEBUG_MODE_SPECULAR _DEBUG_MODE_REFRACTIONDEPTH _DEBUG_MODE_BANDLOD
+            #pragma shader_feature_local_fragment _OCEAN_FOAM_DETAIL
             #define _SURFACE_TYPE_TRANSPARENT 1
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -99,6 +106,11 @@ Shader "Water/FFT Ocean"
             TEXTURE2D(_OceanSlope2);
             TEXTURE2D(_OceanSlope3);
 
+            #if defined(_OCEAN_FOAM_DETAIL)
+            TEXTURE2D(_FoamDetailTex);
+            SAMPLER(sampler_FoamDetailTex);
+            #endif
+
             // 材质常量缓冲区（SRP Batcher 布局）
             CBUFFER_START(UnityPerMaterial)
                 float4 _ScatterColor, _CrestColor, _FoamColor, _HorizonColor, _ZenithColor;
@@ -109,6 +121,8 @@ Shader "Water/FFT Ocean"
                 float _DetailDistance, _FoamDistance, _FogDistance;
                 float _ReceiveShadows, _DebugMode;
                 float _VarianceRoughnessStrength;
+                float4 _FoamDetailTex_ST;
+                float _UseFoamDetail, _FoamDetailTiling, _FoamDetailStrength, _FoamEdgeSoftness, _FoamFlowSpeed;
             CBUFFER_END
 
             // ==================== 语义化渲染常量（按来源与可调性分类） ====================
@@ -261,15 +275,41 @@ Shader "Water/FFT Ocean"
                 return surface;
             }
 
+            #if defined(_OCEAN_FOAM_DETAIL)
+            float SampleFoamDetailPattern(float2 restXZ)
+            {
+                float drift = _Time.y * _FoamFlowSpeed;
+                float2 uvA = restXZ * _FoamDetailTiling + float2(0.07, 0.04) * drift;
+                float2 uvB = restXZ * (_FoamDetailTiling * 2.37) + float2(-0.05, 0.09) * drift;
+                half2 sampleA = SAMPLE_TEXTURE2D(_FoamDetailTex, sampler_FoamDetailTex, uvA).rg;
+                half2 sampleB = SAMPLE_TEXTURE2D(_FoamDetailTex, sampler_FoamDetailTex, uvB).rg;
+                return saturate(sampleA.r * 0.65 + sampleB.r * 0.35 + (sampleB.g - 0.5) * 0.35);
+            }
+            #endif
+
             // 结合场景不透明深度与水面深度，在航标/岸边水线附近计算接触泡沫贡献。
-            float EvaluateContactFoam(float sceneDepth, float depthGap, OceanSample surface)
+            float EvaluateContactFoam(float sceneDepth, float depthGap,
+            #if defined(_OCEAN_FOAM_DETAIL)
+                float foamPattern, float softness,
+            #endif
+                OceanSample surface)
             {
                 // 过滤负深度与天空盒远裁剪面像素，仅在有效浅水交界带内平滑生成接触掩码
-                float contact = step(0.002, depthGap) * (1.0 - step(0.999 * _ProjectionParams.z, sceneDepth))
+                float contactBase = step(0.002, depthGap) * (1.0 - step(0.999 * _ProjectionParams.z, sceneDepth))
                     * (1.0 - smoothstep(0.0, max(0.05, _ContactWidth), depthGap));
+            #if defined(_OCEAN_FOAM_DETAIL)
+                float contactThreshold = saturate(1.0 - contactBase);
+                float erodedContact = smoothstep(contactThreshold - softness, contactThreshold + softness, foamPattern)
+                    * saturate(contactBase * 2.0);
+                float innerRing = smoothstep(0.65, 0.98, contactBase);
+                float shapedContact = lerp(contactBase,
+                    saturate(max(erodedContact, innerRing * (0.45 + 0.55 * foamPattern))), _FoamDetailStrength);
+            #else
+                float shapedContact = contactBase;
+            #endif
                 // 用波浪白沫与坡度细节扰动接触泡沫边缘，避免形成呆板的等宽白边
                 float foamDetail = saturate(surface.foam * 2.0 + length(surface.slope));
-                return contact * _ContactFoam * lerp(0.25, 1.0, foamDetail);
+                return shapedContact * _ContactFoam * lerp(0.25, 1.0, foamDetail);
             }
 
             // 计算水体次表面散射颜色：包含逆光薄波峰透光、俯视深水体散射、迎光散射与环境球谐补光。
@@ -361,10 +401,23 @@ Shader "Water/FFT Ocean"
                 // 归一化屏幕 UV（用于读取深度图和反射探针屏幕空间数据）
                 float2 screenUV = GetNormalizedScreenSpaceUV(input.positionCS);
                 OceanSample surface = SampleOceanSurface(input.restPosition, distanceWS);
+            #if defined(_OCEAN_FOAM_DETAIL)
+                // 静止世界坐标使网纹随波形稳定，两类泡沫共用一个双尺度图样。
+                float foamPattern = SampleFoamDetailPattern(input.restPosition);
+                float softness = max(0.02, _FoamEdgeSoftness);
+                float waveThreshold = saturate(1.0 - surface.foam);
+                float erodedWave = smoothstep(waveThreshold - softness, waveThreshold + softness, foamPattern)
+                    * saturate(surface.foam * 2.2);
+                surface.foam = lerp(surface.foam, erodedWave, _FoamDetailStrength);
+            #endif
                 // 读取水面后方不透明深度，接触泡沫与折射深度视图共用这一次采样。
                 float sceneDepth = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
                 float depthGap = sceneDepth - input.viewDepth;
-                float contactContribution = EvaluateContactFoam(sceneDepth, depthGap, surface);
+                float contactContribution = EvaluateContactFoam(sceneDepth, depthGap,
+            #if defined(_OCEAN_FOAM_DETAIL)
+                    foamPattern, softness,
+            #endif
+                    surface);
                 float finalFoam = saturate(surface.foam + contactContribution);
                 // 由坡度 (∂H/∂x, ∂H/∂z) 重建单位世界法线 (-sx, 1, -sz)
                 float3 normal = normalize(float3(-surface.slope.x, 1.0, -surface.slope.y));

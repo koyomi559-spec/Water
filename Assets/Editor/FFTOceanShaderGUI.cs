@@ -10,7 +10,10 @@ namespace Water.Editor
     {
         private const string ReceiveShadowsProperty = "_ReceiveShadows";
         private const string DebugModeProperty = "_DebugMode";
+        private const string UseFoamDetailProperty = "_UseFoamDetail";
+        private const string FoamDetailTextureProperty = "_FoamDetailTex";
         private const string ReceiveShadowsOffKeyword = "_RECEIVE_SHADOWS_OFF";
+        private const string FoamDetailKeyword = "_OCEAN_FOAM_DETAIL";
 
         private static readonly (string Title, string[] Properties)[] Groups =
         {
@@ -19,7 +22,9 @@ namespace Water.Editor
                 "_ReflectionStrength", "_SunSpecular", ReceiveShadowsProperty }),
             ("Roughness & Normals", new[] { "_Roughness", "_FoamRoughness", "_VarianceRoughnessStrength",
                 "_NormalStrength", "_NormalVariation" }),
-            ("Foam & Contact", new[] { "_FoamOpacity", "_ContactFoam", "_ContactWidth" }),
+            ("Foam & Contact", new[] { "_FoamOpacity", "_ContactFoam", "_ContactWidth", UseFoamDetailProperty,
+                FoamDetailTextureProperty, "_FoamDetailTiling", "_FoamDetailStrength", "_FoamEdgeSoftness",
+                "_FoamFlowSpeed" }),
             ("Distance & Horizon Fog", new[] { "_DetailDistance", "_FoamDistance", "_FogDistance" }),
             ("Debug & Diagnostics", new[] { DebugModeProperty })
         };
@@ -130,6 +135,10 @@ namespace Water.Editor
                 && material.GetFloat(ReceiveShadowsProperty) < 0.5f;
             SetKeyword(material, keywordSpace, ReceiveShadowsOffKeyword, shadowsOff);
 
+            bool useFoamDetail = material.HasProperty(UseFoamDetailProperty)
+                && material.GetFloat(UseFoamDetailProperty) >= 0.5f;
+            SetKeyword(material, keywordSpace, FoamDetailKeyword, useFoamDetail);
+
             int debugMode = material.HasProperty(DebugModeProperty) ? GetDebugMode(material.GetFloat(DebugModeProperty)) : 0;
             for (int i = 1; i < DebugModes.Length; i++)
             {
@@ -148,14 +157,20 @@ namespace Water.Editor
 
         private static void DrawProperty(MaterialEditor editor, MaterialProperty property)
         {
-            if (property.name != DebugModeProperty && property.name != ReceiveShadowsProperty)
+            if (property.name == FoamDetailTextureProperty)
+            {
+                editor.TexturePropertySingleLine(new GUIContent(property.displayName), property);
+                return;
+            }
+
+            if (property.name != DebugModeProperty && property.name != ReceiveShadowsProperty
+                && property.name != UseFoamDetailProperty)
             {
                 editor.ShaderProperty(property, new GUIContent(property.displayName));
                 return;
             }
 
-            // The built-in drawers derive keyword names from the property names.
-            // Use the same value mapping as SyncKeywords and let it set the declared keywords.
+            // Draw these values directly so SyncKeywords owns their local keyword state.
             Rect position = EditorGUILayout.GetControlRect();
             MaterialEditor.BeginProperty(position, property);
             bool wasMixed = EditorGUI.showMixedValue;
@@ -168,8 +183,8 @@ namespace Water.Editor
             }
             else
             {
-                bool receiveShadows = EditorGUI.Toggle(position, property.displayName, property.floatValue >= 0.5f);
-                value = receiveShadows ? 1f : 0f;
+                bool enabled = EditorGUI.Toggle(position, property.displayName, property.floatValue >= 0.5f);
+                value = enabled ? 1f : 0f;
             }
 
             if (EditorGUI.EndChangeCheck())
