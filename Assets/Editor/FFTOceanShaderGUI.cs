@@ -13,28 +13,36 @@ namespace Water.Editor
         private const string UseFoamDetailProperty = "_UseFoamDetail";
         private const string FoamDetailTextureProperty = "_FoamDetailTex";
         private const string UseRefractionProperty = "_UseRefraction";
+        private const string UsePlanarReflectionProperty = "_UsePlanarReflection";
+        private const string PlanarReflectionTextureProperty = "_PlanarReflectionTex";
+        private const string UseCloudShadowProperty = "_UseCloudShadow";
         private const string ReceiveShadowsOffKeyword = "_RECEIVE_SHADOWS_OFF";
         private const string FoamDetailKeyword = "_OCEAN_FOAM_DETAIL";
         private const string RefractionKeyword = "_OCEAN_REFRACTION";
+        private const string PlanarReflectionKeyword = "_OCEAN_PLANAR_REFLECTION";
+        private const string CloudShadowKeyword = "_OCEAN_CLOUD_SHADOW";
 
         private static readonly (string Title, string[] Properties)[] Groups =
         {
             ("Colors & Atmosphere", new[] { "_ScatterColor", "_CrestColor", "_FoamColor", "_HorizonColor", "_ZenithColor" }),
             ("Lighting & Scatter", new[] { "_CrestScatter", "_ViewScatter", "_LightScatter", "_AmbientScatter",
-                "_ReflectionStrength", "_SunSpecular", ReceiveShadowsProperty }),
+                "_ScatterShadowFloor", "_ReflectionStrength", "_SkyProbeBlend", "_SunSpecular", ReceiveShadowsProperty }),
             ("Roughness & Normals", new[] { "_Roughness", "_FoamRoughness", "_VarianceRoughnessStrength",
                 "_NormalStrength", "_NormalVariation" }),
-            ("Foam & Contact", new[] { "_FoamOpacity", "_ContactFoam", "_ContactWidth", UseFoamDetailProperty,
+            ("Foam & Contact", new[] { "_FoamOpacity", "_ContactFoam", "_ContactWidth", "_FoamShadowFloor",
+                "_FoamAmbientTint", "_FoamSunDesaturation", UseFoamDetailProperty,
                 FoamDetailTextureProperty, "_FoamDetailTiling", "_FoamDetailStrength", "_FoamEdgeSoftness",
                 "_FoamFlowSpeed" }),
             ("Shallow Refraction", new[] { UseRefractionProperty, "_RefractionStrength", "_RefractionDepthScale",
                 "_RefractionAbsorption" }),
             ("Distance & Horizon Fog", new[] { "_DetailDistance", "_FoamDistance", "_FogDistance" }),
+            ("Future Hooks (Planar / Cloud / Rain)", new[] { UsePlanarReflectionProperty, PlanarReflectionTextureProperty,
+                "_PlanarReflectionBlend", "_PlanarReflectionDistortion", UseCloudShadowProperty, "_RainRippleStrength" }),
             ("Debug & Diagnostics", new[] { DebugModeProperty })
         };
         private static readonly HashSet<string> GroupedProperties = new HashSet<string>(
             Groups.SelectMany(group => group.Properties));
-        private static readonly bool[] GroupExpanded = { true, true, true, true, true, true, true };
+        private static readonly bool[] GroupExpanded = { true, true, true, true, true, true, false, true };
         private static bool additionalExpanded = true;
         private static bool advancedExpanded;
 
@@ -147,6 +155,14 @@ namespace Water.Editor
                 && material.GetFloat(UseRefractionProperty) >= 0.5f;
             SetKeyword(material, keywordSpace, RefractionKeyword, useRefraction);
 
+            bool usePlanarReflection = material.HasProperty(UsePlanarReflectionProperty)
+                && material.GetFloat(UsePlanarReflectionProperty) >= 0.5f;
+            SetKeyword(material, keywordSpace, PlanarReflectionKeyword, usePlanarReflection);
+
+            bool useCloudShadow = material.HasProperty(UseCloudShadowProperty)
+                && material.GetFloat(UseCloudShadowProperty) >= 0.5f;
+            SetKeyword(material, keywordSpace, CloudShadowKeyword, useCloudShadow);
+
             int debugMode = material.HasProperty(DebugModeProperty) ? GetDebugMode(material.GetFloat(DebugModeProperty)) : 0;
             for (int i = 1; i < DebugModes.Length; i++)
             {
@@ -165,14 +181,15 @@ namespace Water.Editor
 
         private static void DrawProperty(MaterialEditor editor, MaterialProperty property)
         {
-            if (property.name == FoamDetailTextureProperty)
+            if (property.name == FoamDetailTextureProperty || property.name == PlanarReflectionTextureProperty)
             {
                 editor.TexturePropertySingleLine(new GUIContent(property.displayName), property);
                 return;
             }
 
             if (property.name != DebugModeProperty && property.name != ReceiveShadowsProperty
-                && property.name != UseFoamDetailProperty && property.name != UseRefractionProperty)
+                && property.name != UseFoamDetailProperty && property.name != UseRefractionProperty
+                && property.name != UsePlanarReflectionProperty && property.name != UseCloudShadowProperty)
             {
                 editor.ShaderProperty(property, new GUIContent(property.displayName));
                 return;

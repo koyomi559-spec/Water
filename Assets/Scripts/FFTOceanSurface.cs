@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Water.Ocean;
 
 /// <summary>
 /// FFT 海洋表面网格与四波段材质绑定控制器。
@@ -60,6 +61,15 @@ public sealed class FFTOceanSurface : MonoBehaviour
 
     /// <summary>控制 4 个频段贡献比例的权重向量（xyzw 分别对应 Band 0~3，设为 0 可单独屏蔽某层）。</summary>
     [SerializeField] private Vector4 bandWeights = Vector4.one;
+    [SerializeField] private OceanSpectrumPreset spectrumPreset;
+
+    public OceanSpectrumPreset SpectrumPreset { get => spectrumPreset; set => spectrumPreset = value; }
+    public Vector4 BandWeights { get => bandWeights; set => SetBandWeights(value); }
+
+    private void SetBandWeights(Vector4 weights)
+    {
+        bandWeights = Vector4.Max(weights, Vector4.zero);
+    }
 
     /// <summary>径向网格的同心圆环数量（决定径向细分密度）。</summary>
     [SerializeField, Range(32, 300)] private int rings = 192;
@@ -109,6 +119,8 @@ public sealed class FFTOceanSurface : MonoBehaviour
         meshRenderer = GetComponent<MeshRenderer>();
         properties ??= new MaterialPropertyBlock();
         propertiesApplied = false;
+        if (spectrumPreset != null)
+            BandWeights = spectrumPreset.bandWeights;
         RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
     }
 

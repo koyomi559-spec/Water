@@ -8,6 +8,8 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
     private const string ReceiveShadowsOffKeyword = "_RECEIVE_SHADOWS_OFF";
     private const string FoamDetailKeyword = "_OCEAN_FOAM_DETAIL";
     private const string RefractionKeyword = "_OCEAN_REFRACTION";
+    private const string PlanarReflectionKeyword = "_OCEAN_PLANAR_REFLECTION";
+    private const string CloudShadowKeyword = "_OCEAN_CLOUD_SHADOW";
     private static readonly string[] DebugKeywords =
     {
         "_DEBUG_MODE_WORLDNORMAL",
@@ -59,6 +61,40 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
         {
             Object.DestroyImmediate(material);
         }
+    }
+
+    [TestCase("_ScatterShadowFloor", 0.23f)]
+    [TestCase("_SkyProbeBlend", 0.32f)]
+    [TestCase("_FoamShadowFloor", 0.27f)]
+    [TestCase("_FoamAmbientTint", 0.45f)]
+    [TestCase("_FoamSunDesaturation", 0.35f)]
+    [TestCase("_UsePlanarReflection", 0f)]
+    [TestCase("_PlanarReflectionBlend", 1f)]
+    [TestCase("_PlanarReflectionDistortion", 0.04f)]
+    [TestCase("_UseCloudShadow", 0f)]
+    [TestCase("_RainRippleStrength", 0f)]
+    public void FFTOceanShader_FutureHookScalarPropertiesHaveExpectedDefaults(string propertyName, float value)
+    {
+        var material = new Material(FindOceanShader());
+        try
+        {
+            Assert.That(material.HasProperty(propertyName), Is.True);
+            Assert.That(material.GetFloat(propertyName), Is.EqualTo(value).Within(1e-6f));
+        }
+        finally
+        {
+            Object.DestroyImmediate(material);
+        }
+    }
+
+    [Test]
+    public void FFTOceanShader_PlanarReflectionTextureDefaultsToBlack()
+    {
+        Shader shader = FindOceanShader();
+        int index = shader.FindPropertyIndex("_PlanarReflectionTex");
+        Assert.That(index, Is.GreaterThanOrEqualTo(0));
+        Assert.That(shader.GetPropertyType(index), Is.EqualTo(ShaderPropertyType.Texture));
+        Assert.That(shader.GetPropertyTextureDefaultName(index), Is.EqualTo("black"));
     }
 
     [Test]
@@ -151,6 +187,34 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
             FFTOceanShaderGUI.SyncKeywords(material);
 
             Assert.That(material.IsKeywordEnabled(in keyword), Is.EqualTo(enabled));
+        }
+        finally
+        {
+            Object.DestroyImmediate(material);
+        }
+    }
+
+    [TestCase(0f, 1f, false, true)]
+    [TestCase(0.49f, 0.5f, false, true)]
+    [TestCase(0.5f, 0.49f, true, false)]
+    [TestCase(1f, 0f, true, false)]
+    public void FFTOceanShaderGUI_SyncKeywords_SyncsPlanarReflectionAndCloudShadowIndependently(
+        float planarValue, float cloudValue, bool planarEnabled, bool cloudEnabled)
+    {
+        Shader shader = FindOceanShader();
+        LocalKeyword planar = AssertLocalKeyword(shader.keywordSpace, PlanarReflectionKeyword);
+        LocalKeyword cloud = AssertLocalKeyword(shader.keywordSpace, CloudShadowKeyword);
+        var material = new Material(shader);
+        try
+        {
+            material.SetKeyword(in planar, !planarEnabled);
+            material.SetKeyword(in cloud, !cloudEnabled);
+            material.SetFloat("_UsePlanarReflection", planarValue);
+            material.SetFloat("_UseCloudShadow", cloudValue);
+            FFTOceanShaderGUI.SyncKeywords(material);
+
+            Assert.That(material.IsKeywordEnabled(in planar), Is.EqualTo(planarEnabled));
+            Assert.That(material.IsKeywordEnabled(in cloud), Is.EqualTo(cloudEnabled));
         }
         finally
         {

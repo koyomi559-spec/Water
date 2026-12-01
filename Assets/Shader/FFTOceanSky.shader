@@ -57,7 +57,8 @@ Shader "Water/FFT Ocean Sky"
                 // 仰角因子：地平线以下为 0，用于压制海平面以下不应出现的太阳光晕
                 float up = saturate(ray.y);
                 // 与海面共享同一天空渐变函数
-                half3 sky = OceanSkyGradient(ray, _HorizonColor.rgb, _ZenithColor.rgb);
+                OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, 420.0);
+                half3 sky = SampleAtmosphereSky(ray, atmosphere);
                 // 读取场景主方向光（太阳方向与颜色）
                 Light sun = GetMainLight();
                 // 视线方向与太阳方向的余弦夹角（越接近 1 越正对太阳）

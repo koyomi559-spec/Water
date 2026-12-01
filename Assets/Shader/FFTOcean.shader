@@ -25,6 +25,8 @@ Shader "Water/FFT Ocean"
         _ReflectionStrength ("Environment Reflection", Range(0, 2)) = 1      // 天空与反射探针综合反射强度
         _SunSpecular ("Sun Specular", Range(0, 2)) = 0.7                     // 太阳直接镜面高光强度
 
+        _ScatterShadowFloor ("Scatter Shadow Floor", Range(0, 1)) = 0.23
+        _SkyProbeBlend ("Sky / Probe Blend", Range(0, 1)) = 0.32
         [ToggleOff] _ReceiveShadows ("Receive Shadows", Float) = 1.0
 
         // ==================== 粗糙度与法线细节 ====================
@@ -38,6 +40,9 @@ Shader "Water/FFT Ocean"
         _FoamOpacity ("Whitecap Strength", Range(0, 2)) = 0.72               // 波峰 Jacobian 白沫不透明度缩放
         _ContactFoam ("Contact Foam Strength", Range(0, 1)) = 0.8            // 物体入水线接触泡沫强度
         _ContactWidth ("Contact Foam Depth", Range(0.05, 4)) = 1.2           // 接触泡沫过渡深度宽度（米）
+        _FoamShadowFloor ("Foam Shadow Floor", Range(0, 1)) = 0.27
+        _FoamAmbientTint ("Foam Ambient Tint", Range(0, 2)) = 0.45
+        _FoamSunDesaturation ("Foam Sun Desaturation", Range(0, 1)) = 0.35
         [Toggle(_OCEAN_FOAM_DETAIL)] _UseFoamDetail ("Enable Foam Detail Texture", Float) = 0
         _FoamDetailTex ("Foam Detail (R=Web, G=Bubbles)", 2D) = "white" {}
         _FoamDetailTiling ("Foam Detail Tiling", Range(0.02, 1.0)) = 0.14
@@ -53,6 +58,13 @@ Shader "Water/FFT Ocean"
         _DetailDistance ("Normal Detail Distance", Float) = 280              // 法线细节随距离指数衰减的特征距离（米）
         _FoamDistance ("Foam Distance", Float) = 250                         // 波浪白沫随距离指数衰减的特征距离（米）
         _FogDistance ("Horizon Fog Distance", Float) = 420                   // 远海地平线雾化特征距离（米）
+
+        [Toggle(_OCEAN_PLANAR_REFLECTION)] _UsePlanarReflection ("Enable Planar Reflection", Float) = 0
+        _PlanarReflectionTex ("Planar Reflection Texture", 2D) = "black" {}
+        _PlanarReflectionBlend ("Planar Reflection Blend", Range(0, 1)) = 1.0
+        _PlanarReflectionDistortion ("Planar Reflection Distortion", Range(0, 0.2)) = 0.04
+        [Toggle(_OCEAN_CLOUD_SHADOW)] _UseCloudShadow ("Enable Cloud Shadow", Float) = 0
+        _RainRippleStrength ("Rain Ripple Strength", Range(0, 1)) = 0.0
 
         [KeywordEnum(None, WorldNormal, SlopeVariance, FoamMask, ScatterSplit, Specular, RefractionDepth, BandLOD)] _DebugMode ("Debug View", Float) = 0
 
@@ -93,6 +105,8 @@ Shader "Water/FFT Ocean"
             #pragma shader_feature_local_fragment _ _DEBUG_MODE_WORLDNORMAL _DEBUG_MODE_SLOPEVARIANCE _DEBUG_MODE_FOAMMASK _DEBUG_MODE_SCATTERSPLIT _DEBUG_MODE_SPECULAR _DEBUG_MODE_REFRACTIONDEPTH _DEBUG_MODE_BANDLOD
             #pragma shader_feature_local_fragment _OCEAN_FOAM_DETAIL
             #pragma shader_feature_local_fragment _OCEAN_REFRACTION
+            #pragma shader_feature_local_fragment _OCEAN_PLANAR_REFLECTION
+            #pragma shader_feature_local_fragment _OCEAN_CLOUD_SHADOW
             #define _SURFACE_TYPE_TRANSPARENT 1
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -121,6 +135,18 @@ Shader "Water/FFT Ocean"
             SAMPLER(sampler_FoamDetailTex);
             #endif
 
+            #if defined(_OCEAN_PLANAR_REFLECTION)
+            TEXTURE2D(_PlanarReflectionTex);
+            SAMPLER(sampler_PlanarReflectionTex);
+            #endif
+
+            #if defined(_OCEAN_CLOUD_SHADOW)
+            TEXTURE2D(_OceanCloudShadowMap);
+            SAMPLER(sampler_OceanCloudShadowMap);
+            float4x4 _OceanCloudShadowMatrix;
+            float4 _OceanCloudShadowParams;
+            #endif
+
             // 材质常量缓冲区（SRP Batcher 布局）
             CBUFFER_START(UnityPerMaterial)
                 float4 _ScatterColor, _CrestColor, _FoamColor, _HorizonColor, _ZenithColor;
@@ -135,6 +161,10 @@ Shader "Water/FFT Ocean"
                 float _UseFoamDetail, _FoamDetailTiling, _FoamDetailStrength, _FoamEdgeSoftness, _FoamFlowSpeed;
                 float4 _RefractionAbsorption;
                 float _UseRefraction, _RefractionStrength, _RefractionDepthScale;
+                float _ScatterShadowFloor, _SkyProbeBlend;
+                float _FoamShadowFloor, _FoamAmbientTint, _FoamSunDesaturation;
+                float _UsePlanarReflection, _PlanarReflectionBlend, _PlanarReflectionDistortion;
+                float _UseCloudShadow, _RainRippleStrength;
             CBUFFER_END
 
             // ==================== 语义化渲染常量（按来源与可调性分类） ====================
@@ -153,12 +183,7 @@ Shader "Water/FFT Ocean"
             static const float2 kNormalModFreqA = float2(0.12, 0.087);       // 去平铺低频余弦波频率 A（与 B 非正交且频率比互不整除）
             static const float2 kNormalModFreqB = float2(-0.063, 0.14);      // 去平铺低频余弦波频率 B（用于在远处打散周期重复感）
             static const float kNormalVariationDistance = 35.0;              // 法线空间去平铺调制随距离渐入的特征距离（米）
-            static const float kFogExponent = 1.45;                          // 远雾指数幂次（介于 EXP=1 与 EXP2=2 之间，兼顾近海通透与远海融合）
-            static const half kSkyProbeBlend = 0.32h;                        // 程序化天空渐变与 URP 反射探针的混合比例（建筑多可适当调高）
             static const float kMaxCrestHeight = 4.0;                        // 参与波峰次表面散射的最大波高截断值（米，需与项目浪高匹配）
-            static const float kScatterInShadow = 0.23;                      // 阴影区保留的直射散射底亮比例（避免阴影区水体死黑）
-            static const float kFoamInShadow = 0.27;                         // 阴影区泡沫保留的环境亮度比例
-            static const float kFoamNeutralLight = 0.62;                     // 泡沫中性白光混合底值（防止强色温太阳下白沫过度偏色）
 
             // 顶点着色器输入结构体（对应 FFTOceanSurface.CreateGrid 生成的径向网格数据）
             struct Attributes
@@ -251,6 +276,23 @@ Shader "Water/FFT Ocean"
                 float foam;   // 合成并经距离衰减后的波浪白沫强度（0 ~ 1）
             };
 
+            float2 EvaluateRainRippleSlope(float2 worldXZ, float distanceWS)
+            {
+                float2 slope = 0.0;
+                UNITY_BRANCH
+                if (_RainRippleStrength > 0.0001)
+                {
+                    float2 directionA = float2(0.8, 0.6);
+                    float2 directionB = float2(-0.6, 0.8);
+                    float phaseA = dot(worldXZ, directionA) * 9.0 - _Time.y * 8.0;
+                    float phaseB = dot(worldXZ, directionB) * 15.0 - _Time.y * 11.0;
+                    float fade = exp(-distanceWS / 20.0);
+                    slope = (directionA * cos(phaseA) + 0.5 * directionB * cos(phaseB))
+                        * (0.06 * _RainRippleStrength * fade);
+                }
+                return slope;
+            }
+
             // 采样四层 _OceanSlope0..3，一次获得各层坡度（RG）、二阶矩（B）与波浪泡沫（A），
             // 并施加远景低频空间调制与距离衰减，减少远处重复平铺感。
             OceanSample SampleOceanSurface(float2 xz, float distanceWS)
@@ -284,6 +326,7 @@ Shader "Water/FFT Ocean"
                 float waveFoam = raw0.a * _BandWeight.x + raw1.a * _BandWeight.y
                     + raw2.a * _BandWeight.z + raw3.a * _BandWeight.w;
                 surface.foam = saturate(waveFoam * _FoamOpacity) * exp(-distanceWS / max(1.0, _FoamDistance));
+                surface.slope += EvaluateRainRippleSlope(xz, distanceWS);
                 return surface;
             }
 
@@ -326,7 +369,7 @@ Shader "Water/FFT Ocean"
 
             // 计算水体次表面散射颜色：包含逆光薄波峰透光、俯视深水体散射、迎光散射与环境球谐补光。
             float3 EvaluateScatter(Varyings input, float3 normal, float3 view, Light sun,
-                float nv, float nl, float visibility)
+                float nv, float nl, float visibility, OceanAtmosphere atmosphere)
             {
                 // 视线与阳光反向越对齐（逆光观察波峰），透射散射越强烈
                 float backLight = saturate(dot(-view, sun.direction));
@@ -337,21 +380,52 @@ Shader "Water/FFT Ocean"
                     * crestFacing * crestFacing * _CrestScatter;
                 float bodyScatter = _ViewScatter * nv * nv + _LightScatter * nl;
                 float3 scatter = _CrestColor.rgb * crest + _ScatterColor.rgb * bodyScatter;
-                scatter *= sun.color * lerp(kScatterInShadow, 1.0, visibility);
-                return scatter + _ScatterColor.rgb * input.ambientSH * _AmbientScatter;
+                scatter *= sun.color * lerp(_ScatterShadowFloor, 1.0, visibility);
+                return scatter + _ScatterColor.rgb * input.ambientSH * (_AmbientScatter * atmosphere.ambientScale);
             }
 
             // 计算水面环境反射：将程序化天空渐变与 URP 反射探针（GlossyEnvironmentReflection）融合。
-            half3 EvaluateEnvironment(float3 normal, float3 view, float3 positionWS,
-                float2 screenUV, float roughnessRoot)
+            half3 EvaluateOceanReflection(float3 normal, float3 view, float3 positionWS,
+                float2 screenUV, float roughnessRoot, OceanAtmosphere atmosphere)
             {
                 float3 reflected = reflect(-view, normal);
                 // 将反射向量抬升至地平线以上，避免陡峭波面反射出地平线以下的黑底
                 reflected.y = max(0.001, reflected.y);
                 reflected = normalize(reflected);
-                half3 sky = OceanSkyGradient(reflected, _HorizonColor.rgb, _ZenithColor.rgb);
+                half3 sky = SampleAtmosphereSky(reflected, atmosphere);
                 half3 probe = GlossyEnvironmentReflection(reflected, positionWS, roughnessRoot, 1.0h, screenUV);
-                return lerp(sky, probe, kSkyProbeBlend) * _ReflectionStrength;
+                half3 reflection = lerp(sky, probe, saturate((half)_SkyProbeBlend));
+            #if defined(_OCEAN_PLANAR_REFLECTION)
+                float2 planarUV = saturate(screenUV + normal.xz * _PlanarReflectionDistortion);
+                half3 planar = SAMPLE_TEXTURE2D(_PlanarReflectionTex, sampler_PlanarReflectionTex, planarUV).rgb;
+                reflection = lerp(reflection, planar, saturate((half)_PlanarReflectionBlend));
+            #endif
+                return reflection * _ReflectionStrength;
+            }
+
+            half SampleCloudTransmittance(float3 positionWS)
+            {
+            #if defined(_OCEAN_CLOUD_SHADOW)
+                // 矩阵将世界坐标投影至平台 GPU 裁剪空间，投影范围外保持全透射。
+                float4 clip = mul(_OceanCloudShadowMatrix, float4(positionWS, 1.0));
+                if (clip.w <= 0.0)
+                    return 1.0h;
+
+                float3 ndc = clip.xyz / clip.w;
+                float2 uv = ndc.xy * 0.5 + 0.5;
+                if (any(uv < 0.0) || any(uv > 1.0)
+                    || ndc.z < min(UNITY_NEAR_CLIP_VALUE, UNITY_RAW_FAR_CLIP_VALUE)
+                    || ndc.z > max(UNITY_NEAR_CLIP_VALUE, UNITY_RAW_FAR_CLIP_VALUE))
+                    return 1.0h;
+
+            #if UNITY_UV_STARTS_AT_TOP
+                uv.y = 1.0 - uv.y;
+            #endif
+                half transmittance = SAMPLE_TEXTURE2D_LOD(_OceanCloudShadowMap, sampler_OceanCloudShadowMap, uv, 0).r;
+                return lerp(1.0h, transmittance, saturate((half)_OceanCloudShadowParams.x));
+            #else
+                return 1.0h;
+            #endif
             }
 
             // 综合计算单像素的受光水体颜色与白沫合成：
@@ -360,13 +434,13 @@ Shader "Water/FFT Ocean"
             #if defined(_OCEAN_REFRACTION)
                 float3 refractedColor, half3 transmittance,
             #endif
-                float slopeVariance)
+                float slopeVariance, Light sun, OceanAtmosphere atmosphere)
             {
-                // 获取主方向光（太阳）及其阴影衰减
-                Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
                 float nv = max(saturate(dot(normal, view)), 0.001);
                 float nl = saturate(dot(normal, sun.direction));
                 float visibility = sun.shadowAttenuation * sun.distanceAttenuation;
+                half cloudVisibility = SampleCloudTransmittance(input.positionWS);
+                float directVisibility = visibility * cloudVisibility;
 
                 // 将未解析坡度方差加到泡沫调制后的基础粗糙度平方，统一驱动高光、菲涅尔和反射。
                 float baseRoughness = clamp(_Roughness + foam * _FoamRoughness, 0.04, 1.0);
@@ -380,7 +454,7 @@ Shader "Water/FFT Ocean"
                 float fresnel = WaterFresnel(nv, fresnelExponent, grazingScale);
 
                 // 水体内部散射
-                float3 scatter = EvaluateScatter(input, normal, view, sun, nv, nl, visibility);
+                float3 scatter = EvaluateScatter(input, normal, view, sun, nv, nl, directVisibility, atmosphere);
 
                 // 太阳微表面直接镜面高光（Cook-Torrance 框架：F * D_Beckmann * G_Smith / (4 * nv)）
                 float3 halfVector = SafeNormalize(sun.direction + view);
@@ -391,26 +465,26 @@ Shader "Water/FFT Ocean"
                 specular = min(kMaxSunSpecular, specular / max(4.0 * nv, 0.08));
                 specular *= smoothstep(0.0, kSunGrazingFade, nl) * _SunSpecular;
 
+                float3 directSpecular = sun.color * specular * directVisibility;
             #if defined(_DEBUG_MODE_SCATTERSPLIT)
                 return scatter;
             #elif defined(_DEBUG_MODE_SPECULAR)
-                float3 directSpecular = sun.color * specular * visibility;
                 return directSpecular;
             #else
-                // 天空与反射探针环境反射
-                float3 environment = EvaluateEnvironment(normal, view, input.positionWS, screenUV, roughnessRoot);
+                float3 environment = EvaluateOceanReflection(normal, view, input.positionWS, screenUV,
+                    roughnessRoot, atmosphere);
 
-                // 合成水体颜色，再按泡沫覆盖率混入受光白沫
             #if defined(_OCEAN_REFRACTION)
                 float3 underwater = refractedColor * transmittance + scatter * (1.0 - transmittance);
-                float3 directSpecular = sun.color * specular * visibility;
-                float3 water = (1.0 - fresnel) * underwater + fresnel * environment + directSpecular;
             #else
-                // 保留折射关闭时的 F004 高光合成顺序。
-                float3 water = (1.0 - fresnel) * scatter + fresnel * environment + sun.color * specular * visibility;
+                float3 underwater = scatter;
             #endif
-                float3 litFoam = _FoamColor.rgb * lerp(kFoamInShadow, 1.0, nl * visibility)
-                    * lerp(kFoamNeutralLight, 1.0, sun.color);
+                float3 water = (1.0 - fresnel) * underwater + fresnel * environment + directSpecular;
+                float sunLum = Luminance(sun.color);
+                float3 foamSunTint = lerp(sun.color, sunLum.xxx, _FoamSunDesaturation);
+                float3 foamDirect = foamSunTint * lerp(_FoamShadowFloor, 1.0, nl * directVisibility);
+                float3 foamAmbient = input.ambientSH * (_FoamAmbientTint * atmosphere.ambientScale);
+                float3 litFoam = _FoamColor.rgb * (foamDirect + foamAmbient);
                 return lerp(water, litFoam, foam);
             #endif
             }
@@ -483,20 +557,18 @@ Shader "Water/FFT Ocean"
                 float foamFade = exp(-distanceWS / max(1.0, _FoamDistance));
                 return half4(detailFade, displacementFade, foamFade, 1.0);
             #else
+                Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
+                OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
                 float3 water = EvaluateLitWater(input, screenUV, normal, view, finalFoam,
             #if defined(_OCEAN_REFRACTION)
                     refractedColor, transmittance,
             #endif
-                    surface.slopeVariance);
+                    surface.slopeVariance, sun, atmosphere);
             #if defined(_DEBUG_MODE_SCATTERSPLIT) || defined(_DEBUG_MODE_SPECULAR)
                 return half4(water, 1.0);
             #else
-
-                // 远景大气雾：加 1e-6 下界防止 pow(0, kFogExponent) 产生未定义行为，将海面平滑融入地平线
-                float fogDistance = max(distanceWS / max(1.0, _FogDistance), 1e-6);
-                float fog = 1.0 - exp(-pow(fogDistance, kFogExponent));
-                return half4(lerp(water, _HorizonColor.rgb, fog), 1.0);
+                return half4(EvaluateAtmosphereFog(water, distanceWS, atmosphere), 1.0);
             #endif
             #endif
             }

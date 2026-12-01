@@ -1,0 +1,202 @@
+using System;
+using UnityEngine;
+
+namespace Water.Ocean
+{
+    [CreateAssetMenu(fileName = "OceanSpectrumPreset", menuName = "Water/Ocean Spectrum Preset")]
+    public sealed class OceanSpectrumPreset : ScriptableObject
+    {
+        [Serializable]
+        public struct BandSettings
+        {
+            [Min(1f)] public float lengthScale;
+            public Vector2 waveSharpness;
+            [Range(0f, 1f)] public float foamBias;
+            [Range(0.01f, 4f)] public float foamPower;
+            [Range(0f, 1f)] public float foamAdd;
+            [Range(0f, 1f)] public float foamDecayRate;
+
+            private static BandSettings CreateDefault(float lengthScale, float sharpness, float foamBias, float foamAdd)
+            {
+                return new BandSettings
+                {
+                    lengthScale = lengthScale,
+                    waveSharpness = new Vector2(sharpness, sharpness),
+                    foamBias = foamBias,
+                    foamPower = 2f,
+                    foamAdd = foamAdd,
+                    foamDecayRate = 0.05f
+                };
+            }
+
+            internal static BandSettings[] CreateDefaults() => new[]
+            {
+                CreateDefault(256f, 1.12f, 0.54f, 0.19f),
+                CreateDefault(91f, 1.05f, 0.56f, 0.14f),
+                CreateDefault(23f, 0.8f, 0.58f, 0.065f),
+                CreateDefault(5.3f, 0.63f, 0.58f, 0.038f)
+            };
+        }
+
+        public Vector4 bandWeights = Vector4.one;
+        public bool useWindSpectrum = true;
+        public InitialSpectrumGenerator.WindSpectrum primaryWind = new InitialSpectrumGenerator.WindSpectrum
+        {
+            scale = 1f,
+            windSpeed = 15f,
+            fetch = 92000f,
+            directionDegrees = -108f,
+            spreadBlend = 1f,
+            swell = 0.52f,
+            gamma = 3.3f,
+            shortWavesFade = 0.2f
+        };
+        public InitialSpectrumGenerator.WindSpectrum secondaryWind = new InitialSpectrumGenerator.WindSpectrum
+        {
+            scale = 0.28f,
+            windSpeed = 11f,
+            fetch = 150000f,
+            directionDegrees = -24f,
+            spreadBlend = 1f,
+            swell = 0.44f,
+            gamma = 2.3f,
+            shortWavesFade = 0.25f
+        };
+        [Range(0f, 0.4f)] public float bandBlend = 0.16f;
+        [SerializeField] private BandSettings[] bands = BandSettings.CreateDefaults();
+
+        private const int BandCount = 4;
+        private const float DefaultFoamOpacity = 0.78f;
+        private const float DefaultNormalStrength = 1.35f;
+        private const float DefaultRainRippleStrength = 0f;
+        private const float DefaultFogDistance = 360f;
+
+        [Range(0f, 2f)] public float foamOpacity = DefaultFoamOpacity;
+        [Range(0f, 3f)] public float normalStrength = DefaultNormalStrength;
+        [Range(0f, 1f)] public float rainRippleStrength = DefaultRainRippleStrength;
+        [Min(1f)] public float fogDistance = DefaultFogDistance;
+
+        private static readonly int FoamOpacityId = Shader.PropertyToID("_FoamOpacity");
+        private static readonly int NormalStrengthId = Shader.PropertyToID("_NormalStrength");
+        private static readonly int RainRippleStrengthId = Shader.PropertyToID("_RainRippleStrength");
+        private static readonly int FogDistanceId = Shader.PropertyToID("_FogDistance");
+
+        public readonly struct RuntimeBlendState
+        {
+            public Vector4 BandWeights { get; }
+            public float FoamOpacity { get; }
+            public float NormalStrength { get; }
+            public float RainRippleStrength { get; }
+            public float FogDistance { get; }
+
+            internal RuntimeBlendState(Vector4 weights, float foam, float normal, float rain, float fog)
+            {
+                BandWeights = Vector4.Max(weights, Vector4.zero);
+                FoamOpacity = foam;
+                NormalStrength = normal;
+                RainRippleStrength = rain;
+                FogDistance = fog;
+            }
+        }
+
+        private void OnValidate()
+        {
+            if (bands != null && bands.Length == BandCount)
+                return;
+
+            BandSettings[] defaults = BandSettings.CreateDefaults();
+            if (bands != null)
+                Array.Copy(bands, defaults, Mathf.Min(bands.Length, defaults.Length));
+            bands = defaults;
+        }
+
+        /// <summary>Uses the available endpoint when one preset is missing, or the preset defaults when both are missing.</summary>
+        public static RuntimeBlendState EvaluateBlend(OceanSpectrumPreset from, OceanSpectrumPreset to, float t)
+        {
+            if (from == null && to == null)
+                return new RuntimeBlendState(Vector4.one, DefaultFoamOpacity, DefaultNormalStrength,
+                    DefaultRainRippleStrength, DefaultFogDistance);
+            if (from == null)
+                return to.GetRuntimeState();
+            if (to == null)
+                return from.GetRuntimeState();
+
+            t = Mathf.Clamp01(t);
+            return new RuntimeBlendState(
+                Vector4.LerpUnclamped(from.bandWeights, to.bandWeights, t),
+                Mathf.LerpUnclamped(from.foamOpacity, to.foamOpacity, t),
+                Mathf.LerpUnclamped(from.normalStrength, to.normalStrength, t),
+                Mathf.LerpUnclamped(from.rainRippleStrength, to.rainRippleStrength, t),
+                Mathf.LerpUnclamped(from.fogDistance, to.fogDistance, t));
+        }
+
+        /// <summary>Updates live weights and optional material values without regenerating any spectrum.</summary>
+        public static void ApplyRuntimeBlend(FFTOceanSurface surface, OceanSpectrumPreset from, OceanSpectrumPreset to,
+            float t, Material oceanMaterial = null)
+        {
+            if (surface == null)
+                return;
+
+            ApplyRuntimeState(surface, EvaluateBlend(from, to, t), oceanMaterial);
+        }
+
+        /// <summary>Applies this preset. Opt into rebuilding the band spectra during initialization or in Edit Mode.</summary>
+        public void ApplyToSurface(FFTOceanSurface surface, Material oceanMaterial = null, bool applyBandGenerators = false)
+        {
+            if (surface == null)
+                return;
+
+            if (applyBandGenerators)
+                ApplyBandGenerators(surface);
+
+            ApplyRuntimeState(surface, GetRuntimeState(), oceanMaterial);
+        }
+
+        private RuntimeBlendState GetRuntimeState() =>
+            new RuntimeBlendState(bandWeights, foamOpacity, normalStrength, rainRippleStrength, fogDistance);
+
+        private static void ApplyRuntimeState(FFTOceanSurface surface, RuntimeBlendState state, Material oceanMaterial)
+        {
+            surface.BandWeights = state.BandWeights;
+            if (oceanMaterial != null)
+            {
+                oceanMaterial.SetFloat(FoamOpacityId, state.FoamOpacity);
+                oceanMaterial.SetFloat(NormalStrengthId, state.NormalStrength);
+                oceanMaterial.SetFloat(RainRippleStrengthId, state.RainRippleStrength);
+                oceanMaterial.SetFloat(FogDistanceId, state.FogDistance);
+            }
+            surface.RefreshSurfaceNow();
+        }
+
+        private void ApplyBandGenerators(FFTOceanSurface surface)
+        {
+            var generators = surface.Bands;
+            if (generators == null || bands == null)
+                return;
+
+            int count = Mathf.Min(BandCount, Mathf.Min(bands.Length, generators.Count));
+            for (int i = 0; i < count; i++)
+            {
+                InitialSpectrumGenerator generator = generators[i];
+                if (generator == null)
+                    continue;
+
+                BandSettings settings = bands[i];
+                generator.lengthScale = settings.lengthScale;
+                generator.waveSharpness = settings.waveSharpness;
+                generator.foamBias = settings.foamBias;
+                generator.foamPower = settings.foamPower;
+                generator.foamAdd = settings.foamAdd;
+                generator.foamDecayRate = settings.foamDecayRate;
+                generator.useWindSpectrum = useWindSpectrum;
+                generator.primaryWind = primaryWind;
+                generator.secondaryWind = secondaryWind;
+                generator.bandBlend = bandBlend;
+
+                // Inactive bands rebuild on enable. Unconfigured bands retain the settings for later setup.
+                if (generator.isActiveAndEnabled && generator.spectrumShader != null)
+                    generator.Generate();
+            }
+        }
+    }
+}
