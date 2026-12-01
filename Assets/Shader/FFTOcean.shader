@@ -27,6 +27,8 @@ Shader "Water/FFT Ocean"
 
         _ScatterShadowFloor ("Scatter Shadow Floor", Range(0, 1)) = 0.23
         _SkyProbeBlend ("Sky / Probe Blend", Range(0, 1)) = 0.32
+        _TroughAOStrength ("Wave Trough AO Strength", Range(0, 0.85)) = 0.38
+        _TroughAODepth ("Wave Trough AO Depth (m)", Range(0.5, 8)) = 2.6
         [ToggleOff] _ReceiveShadows ("Receive Shadows", Float) = 1.0
 
         // ==================== 粗糙度与法线细节 ====================
@@ -35,6 +37,11 @@ Shader "Water/FFT Ocean"
         _VarianceRoughnessStrength ("Variance Roughness (LEAN)", Range(0, 2)) = 1.0
         _NormalStrength ("Normal Strength", Range(0, 3)) = 1.25              // 波浪法线坡度整体缩放倍数
         _NormalVariation ("Spatial Normal Variation", Range(0, 1)) = 0.4     // 远处打破周期平铺感的空间法线调制强度
+
+        _CapillaryNormalStrength ("Capillary Normal Strength", Range(0, 1)) = 0.22
+        _CapillaryTiling ("Capillary Tiling", Range(0.5, 12)) = 3.2
+        _CapillarySpeed ("Capillary Flow Speed", Range(0, 2)) = 0.45
+        _CapillaryDistance ("Capillary Fade Distance", Float) = 55
 
         // ==================== 泡沫与距离衰减 ====================
         _FoamOpacity ("Whitecap Strength", Range(0, 2)) = 0.72               // 波峰 Jacobian 白沫不透明度缩放
@@ -73,6 +80,7 @@ Shader "Water/FFT Ocean"
         _RainRippleStrength ("Rain Ripple Strength", Range(0, 1)) = 0.0
 
         [KeywordEnum(None, WorldNormal, SlopeVariance, FoamMask, ScatterSplit, Specular, RefractionDepth, BandLOD)] _DebugMode ("Debug View", Float) = 0
+        [HideInInspector] _DebugSubMode ("Debug Sub-Mode", Float) = 0
 
         // ==================== 由 FFTOceanSurface 运行时通过 MaterialPropertyBlock 注入 ====================
         [HideInInspector] _OceanDisplacement0 ("Displacement 0", 2D) = "black" {} // 第 0 层位移图（最大尺度涌浪）
@@ -174,6 +182,8 @@ Shader "Water/FFT Ocean"
                 float4 _SubsurfaceFoamColor, _FoamWindDirection;
                 float _FoamCapThreshold, _SunAtmosphereGlow;
                 float _SparkleStrength, _SparkleRoughness;
+                float _CapillaryNormalStrength, _CapillaryTiling, _CapillarySpeed, _CapillaryDistance;
+                float _TroughAOStrength, _TroughAODepth, _DebugSubMode;
             CBUFFER_END
 
             // ==================== 语义化渲染常量（按来源与可调性分类） ====================
@@ -207,7 +217,7 @@ Shader "Water/FFT Ocean"
                 float4 positionCS : SV_POSITION; // 裁剪空间顶点坐标
                 float3 positionWS : TEXCOORD0;   // 施加波浪位移后的世界空间坐标
                 float2 restPosition : TEXCOORD1; // 未位移前的静止海面世界 XZ 坐标（用于采样法线与泡沫，确保相位稳定）
-                float crestHeight : TEXCOORD2;   // 主大浪波峰高度（仅取 Band 0/1 正高度，用于波峰透射散射）
+                float waveHeight : TEXCOORD2;    // Band 0/1 有符号主波高度，驱动波峰透光与波谷遮蔽
                 float viewDepth : TEXCOORD3;     // 水面在相机视空间中的线性深度（顶点预计算以省片元矩阵乘法）
                 half3 ambientSH : TEXCOORD4;     // 竖直朝上方向的球谐环境光（顶点预计算以省逐像素 SH 求值）
             };
@@ -248,8 +258,7 @@ Shader "Water/FFT Ocean"
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.viewDepth = -TransformWorldToView(output.positionWS).z;
                 output.ambientSH = SampleSH(half3(0, 1, 0));
-                // 仅用前两层大尺度波浪的正高度驱动波峰次表面透光
-                output.crestHeight = max(0.0, (d0.y * _BandWeight.x + d1.y * _BandWeight.y) * displacementFade);
+                output.waveHeight = (d0.y * _BandWeight.x + d1.y * _BandWeight.y) * displacementFade;
                 return output;
             }
 
@@ -284,6 +293,57 @@ Shader "Water/FFT Ocean"
                 float slopeVariance; // 滤波与坡度衰减转移到微表面的未解析方差
                 float foam;   // 合成并经距离衰减后的波浪白沫强度（0 ~ 1）
             };
+
+            float HashCapillaryCell(float2 cell)
+            {
+                float3 hash = frac(cell.xyx * float3(0.1031, 0.1030, 0.0973));
+                hash += dot(hash, hash.yzx + 33.33);
+                return frac((hash.x + hash.y) * hash.z);
+            }
+
+            float2 CapillaryNoiseGradient(float2 uv)
+            {
+                float2 cell = floor(uv);
+                float2 f = frac(uv);
+                float2 blend = f * f * (3.0 - 2.0 * f);
+                float2 derivative = 6.0 * f * (1.0 - f);
+                float a = HashCapillaryCell(cell);
+                float b = HashCapillaryCell(cell + float2(1.0, 0.0));
+                float c = HashCapillaryCell(cell + float2(0.0, 1.0));
+                float d = HashCapillaryCell(cell + 1.0);
+                // 对平滑双线性值噪声求解析偏导。
+                return derivative * float2(lerp(b - a, d - c, blend.y), lerp(c - a, d - b, blend.x));
+            }
+
+            float2 EvaluateCapillarySlope(float2 worldXZ, float distanceWS, float existingSlopeVariance,
+                out float capVariance)
+            {
+                float2 capSlope = 0.0;
+                capVariance = 0.0;
+                UNITY_BRANCH
+                if (_CapillaryNormalStrength > 0.0001)
+                {
+                    float2 wind = _FoamWindDirection.xy;
+                    wind *= rsqrt(max(dot(wind, wind), 1e-6));
+                    float2 drift = wind * (_Time.y * _CapillarySpeed);
+                    float scaleA = _CapillaryTiling;
+                    float scaleB = _CapillaryTiling * 2.15;
+                    // 旋转第二层的采样坐标 37°，再用转置矩阵将梯度转回世界 XZ。
+                    const float2x2 rotation = float2x2(0.798636, -0.601815, 0.601815, 0.798636);
+                    float2 slopeA = CapillaryNoiseGradient((worldXZ - drift) * scaleA);
+                    float2 uvB = mul(rotation, (worldXZ - drift * 0.6) * scaleB) + float2(17.3, 29.1);
+                    float2 slopeB = mul(CapillaryNoiseGradient(uvB), rotation);
+                    // 两层振幅以坡度为单位，调整平铺频率时保持微法线强度。
+                    capSlope = slopeA * 0.45 + slopeB * 0.25;
+
+                    float capFade = exp(-distanceWS / max(1.0, min(_CapillaryDistance, _DetailDistance)));
+                    float leanDamp = rcp(1.0 + existingSlopeVariance * 2.5);
+                    capSlope *= _CapillaryNormalStrength * capFade * leanDamp;
+                    capVariance = (1.0 - capFade * capFade)
+                        * (_CapillaryNormalStrength * _CapillaryNormalStrength * 0.08);
+                }
+                return capSlope;
+            }
 
             float2 EvaluateRainRippleSlope(float2 worldXZ, float distanceWS)
             {
@@ -382,12 +442,28 @@ Shader "Water/FFT Ocean"
                 return shapedContact * _ContactFoam * lerp(0.45, 1.0, foamDetail);
             }
 
-            // 计算水体次表面散射颜色：包含逆光薄波峰透光、俯视深水体散射、迎光散射与环境球谐补光。
+            float EvaluateTroughAO(float waveHeight, float3 normal, float foam)
+            {
+                float ao = 1.0;
+                UNITY_BRANCH
+                if (_TroughAOStrength > 0.0)
+                {
+                    float troughDepth = max(0.0, -waveHeight);
+                    float troughNorm = saturate(troughDepth / max(0.5, _TroughAODepth));
+                    float steepness = lerp(0.65, 1.15, saturate(1.0 - normal.y) * 2.0);
+                    float troughFactor = troughNorm * steepness * (1.0 - foam * 0.5);
+                    ao = clamp(1.0 - _TroughAOStrength * troughFactor, 0.15, 1.0);
+                }
+                return ao;
+            }
+
+            // 分别计算太阳照亮的水体散射与环境球谐补光。
             float3 EvaluateScatter(Varyings input, float3 normal, float3 view, Light sun,
-                float nv, float nl, float visibility, OceanAtmosphere atmosphere)
+                float nv, float nl, float visibility, OceanAtmosphere atmosphere, out float3 ambientBody)
             {
                 // 浪尖薄度：高度越高、坡面越陡，水层越薄越透光
-                float crestNorm = saturate(input.crestHeight / max(0.5, kMaxCrestHeight));
+                float crestHeight = max(0.0, input.waveHeight);
+                float crestNorm = saturate(crestHeight / max(0.5, kMaxCrestHeight));
                 float waveThinness = pow(crestNorm, 0.85) * lerp(0.55, 1.35, saturate(1.0 - normal.y) * 2.2);
                 // 逆光 + 侧逆光穿透：以法线偏折后的散射方向替代纯太阳方向
                 float3 scatterDir = normalize(sun.direction + normal * 0.35);
@@ -403,9 +479,9 @@ Shader "Water/FFT Ocean"
                 float bodyScatter = _ViewScatter * viewBody + _LightScatter * lerp(nl, wrapLight, 0.55);
                 float3 scatter = (_CrestColor.rgb * crest + _ScatterColor.rgb * bodyScatter)
                     * sun.color * lerp(_ScatterShadowFloor, 1.0, visibility);
-                float3 ambientBody = (_ScatterColor.rgb + _CrestColor.rgb * (waveThinness * 0.16 * _CrestScatter))
+                ambientBody = (_ScatterColor.rgb + _CrestColor.rgb * (waveThinness * 0.16 * _CrestScatter))
                     * input.ambientSH * (_AmbientScatter * atmosphere.ambientScale);
-                return scatter + ambientBody;
+                return scatter;
             }
 
             // 计算水面环境反射：将程序化天空渐变（含太阳大气散射）与 URP 反射探针（GlossyEnvironmentReflection）融合。
@@ -480,7 +556,9 @@ Shader "Water/FFT Ocean"
                 float fresnel = WaterFresnel(nv, fresnelExponent, grazingScale);
 
                 // 水体内部散射
-                float3 scatter = EvaluateScatter(input, normal, view, sun, nv, nl, directVisibility, atmosphere);
+                float3 ambientBody;
+                float3 scatter = EvaluateScatter(input, normal, view, sun, nv, nl, directVisibility,
+                    atmosphere, ambientBody);
 
                 // 太阳微表面直接镜面高光（Cook-Torrance 双瓣：宽瓣 LEAN 连续光路 + 锐利钻石闪点瓣）
                 float3 halfVector = SafeNormalize(sun.direction + view);
@@ -505,12 +583,14 @@ Shader "Water/FFT Ocean"
 
                 float3 directSpecular = sun.color * specular * directVisibility;
             #if defined(_DEBUG_MODE_SCATTERSPLIT)
-                return scatter;
+                return scatter + ambientBody;
             #elif defined(_DEBUG_MODE_SPECULAR)
                 return directSpecular;
             #else
+                float troughAO = EvaluateTroughAO(input.waveHeight, normal, foam);
+                scatter += ambientBody * troughAO;
                 float3 environment = EvaluateOceanReflection(normal, view, input.positionWS, screenUV,
-                    roughnessRoot, atmosphere, sun);
+                    roughnessRoot, atmosphere, sun) * troughAO;
 
             #if defined(_OCEAN_REFRACTION)
                 float3 litRefracted = refractedColor * (1.0 + sun.color * (shallowCaustic * nl * directVisibility * 0.25));
@@ -591,9 +671,16 @@ Shader "Water/FFT Ocean"
             #endif
                     surface);
                 float finalFoam = saturate(surface.foam + contactContribution);
+                float capVariance;
+                float2 capSlope = EvaluateCapillarySlope(input.restPosition, distanceWS, surface.slopeVariance, capVariance);
+                surface.slope += capSlope;
+                surface.slopeVariance += capVariance;
                 // 由坡度 (∂H/∂x, ∂H/∂z) 重建单位世界法线 (-sx, 1, -sz)
                 float3 normal = normalize(float3(-surface.slope.x, 1.0, -surface.slope.y));
             #if defined(_DEBUG_MODE_WORLDNORMAL)
+                UNITY_BRANCH
+                if (_DebugSubMode >= 0.5 && _DebugSubMode < 1.5)
+                    return half4(saturate(capSlope * 3.0 + 0.5), 1.0, 1.0);
                 return half4(normal * 0.5 + 0.5, 1.0);
             #elif defined(_DEBUG_MODE_SLOPEVARIANCE)
                 return half4(saturate(surface.slopeVariance * 4.0).xxx, 1.0);
@@ -614,6 +701,14 @@ Shader "Water/FFT Ocean"
                 float foamFade = exp(-distanceWS / max(1.0, _FoamDistance));
                 return half4(detailFade, displacementFade, foamFade, 1.0);
             #else
+            #if defined(_DEBUG_MODE_SCATTERSPLIT)
+                UNITY_BRANCH
+                if (_DebugSubMode >= 0.5 && _DebugSubMode < 1.5)
+                {
+                    float troughAO = EvaluateTroughAO(input.waveHeight, normal, finalFoam);
+                    return half4(troughAO.xxx, 1.0);
+                }
+            #endif
                 Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);

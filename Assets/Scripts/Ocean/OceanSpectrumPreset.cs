@@ -3,6 +3,13 @@ using UnityEngine;
 
 namespace Water.Ocean
 {
+    public enum BuiltInOceanProfile
+    {
+        GoldenCinematic,
+        CrystalShallows,
+        NordicStorm
+    }
+
     [CreateAssetMenu(fileName = "OceanSpectrumPreset", menuName = "Water/Ocean Spectrum Preset")]
     public sealed class OceanSpectrumPreset : ScriptableObject
     {
@@ -70,16 +77,22 @@ namespace Water.Ocean
         private const float DefaultNormalStrength = 1.35f;
         private const float DefaultRainRippleStrength = 0f;
         private const float DefaultFogDistance = 360f;
+        private const float DefaultCapillaryNormalStrength = 0.22f;
+        private const float DefaultTroughAOStrength = 0.38f;
 
         [Range(0f, 2f)] public float foamOpacity = DefaultFoamOpacity;
         [Range(0f, 3f)] public float normalStrength = DefaultNormalStrength;
         [Range(0f, 1f)] public float rainRippleStrength = DefaultRainRippleStrength;
         [Min(1f)] public float fogDistance = DefaultFogDistance;
+        [Range(0f, 1f)] public float capillaryNormalStrength = DefaultCapillaryNormalStrength;
+        [Range(0f, 0.85f)] public float troughAOStrength = DefaultTroughAOStrength;
 
         private static readonly int FoamOpacityId = Shader.PropertyToID("_FoamOpacity");
         private static readonly int NormalStrengthId = Shader.PropertyToID("_NormalStrength");
         private static readonly int RainRippleStrengthId = Shader.PropertyToID("_RainRippleStrength");
         private static readonly int FogDistanceId = Shader.PropertyToID("_FogDistance");
+        private static readonly int CapillaryNormalStrengthId = Shader.PropertyToID("_CapillaryNormalStrength");
+        private static readonly int TroughAOStrengthId = Shader.PropertyToID("_TroughAOStrength");
 
         public readonly struct RuntimeBlendState
         {
@@ -88,14 +101,24 @@ namespace Water.Ocean
             public float NormalStrength { get; }
             public float RainRippleStrength { get; }
             public float FogDistance { get; }
+            public float CapillaryNormalStrength { get; }
+            public float TroughAOStrength { get; }
 
             internal RuntimeBlendState(Vector4 weights, float foam, float normal, float rain, float fog)
+                : this(weights, foam, normal, rain, fog, DefaultCapillaryNormalStrength, DefaultTroughAOStrength)
+            {
+            }
+
+            internal RuntimeBlendState(Vector4 weights, float foam, float normal, float rain, float fog,
+                float capillary, float troughAO)
             {
                 BandWeights = Vector4.Max(weights, Vector4.zero);
                 FoamOpacity = foam;
                 NormalStrength = normal;
                 RainRippleStrength = rain;
                 FogDistance = fog;
+                CapillaryNormalStrength = capillary;
+                TroughAOStrength = troughAO;
             }
         }
 
@@ -108,6 +131,54 @@ namespace Water.Ocean
             if (bands != null)
                 Array.Copy(bands, defaults, Mathf.Min(bands.Length, defaults.Length));
             bands = defaults;
+        }
+
+        public static void ApplyBuiltInProfile(OceanSpectrumPreset preset, BuiltInOceanProfile profile)
+        {
+            if (preset == null)
+                return;
+
+            switch (profile)
+            {
+                case BuiltInOceanProfile.GoldenCinematic:
+                    preset.primaryWind.windSpeed = 13.5f;
+                    preset.primaryWind.fetch = 160000f;
+                    preset.primaryWind.swell = 0.72f;
+                    preset.bandWeights = new Vector4(1.10f, 0.92f, 0.72f, 0.58f);
+                    preset.foamOpacity = 0.62f;
+                    preset.normalStrength = 1.28f;
+                    preset.capillaryNormalStrength = 0.24f;
+                    preset.troughAOStrength = 0.42f;
+                    preset.rainRippleStrength = 0f;
+                    preset.fogDistance = 420f;
+                    break;
+                case BuiltInOceanProfile.CrystalShallows:
+                    preset.primaryWind.windSpeed = 7.5f;
+                    preset.primaryWind.fetch = 45000f;
+                    preset.primaryWind.swell = 0.55f;
+                    preset.bandWeights = new Vector4(0.65f, 0.70f, 0.68f, 0.62f);
+                    preset.foamOpacity = 0.28f;
+                    preset.normalStrength = 1.05f;
+                    preset.capillaryNormalStrength = 0.28f;
+                    preset.troughAOStrength = 0.22f;
+                    preset.rainRippleStrength = 0f;
+                    preset.fogDistance = 520f;
+                    break;
+                case BuiltInOceanProfile.NordicStorm:
+                    preset.primaryWind.windSpeed = 22.0f;
+                    preset.primaryWind.fetch = 140000f;
+                    preset.primaryWind.swell = 0.32f;
+                    preset.bandWeights = new Vector4(1.28f, 1.18f, 1.05f, 0.95f);
+                    preset.foamOpacity = 1.25f;
+                    preset.normalStrength = 1.50f;
+                    preset.capillaryNormalStrength = 0.18f;
+                    preset.troughAOStrength = 0.58f;
+                    preset.rainRippleStrength = 0.55f;
+                    preset.fogDistance = 240f;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(profile), profile, "Unknown ocean profile.");
+            }
         }
 
         /// <summary>Uses the available endpoint when one preset is missing, or the preset defaults when both are missing.</summary>
@@ -127,7 +198,9 @@ namespace Water.Ocean
                 Mathf.LerpUnclamped(from.foamOpacity, to.foamOpacity, t),
                 Mathf.LerpUnclamped(from.normalStrength, to.normalStrength, t),
                 Mathf.LerpUnclamped(from.rainRippleStrength, to.rainRippleStrength, t),
-                Mathf.LerpUnclamped(from.fogDistance, to.fogDistance, t));
+                Mathf.LerpUnclamped(from.fogDistance, to.fogDistance, t),
+                Mathf.LerpUnclamped(from.capillaryNormalStrength, to.capillaryNormalStrength, t),
+                Mathf.LerpUnclamped(from.troughAOStrength, to.troughAOStrength, t));
         }
 
         /// <summary>Updates live weights and optional material values without regenerating any spectrum.</summary>
@@ -153,7 +226,8 @@ namespace Water.Ocean
         }
 
         private RuntimeBlendState GetRuntimeState() =>
-            new RuntimeBlendState(bandWeights, foamOpacity, normalStrength, rainRippleStrength, fogDistance);
+            new RuntimeBlendState(bandWeights, foamOpacity, normalStrength, rainRippleStrength, fogDistance,
+                capillaryNormalStrength, troughAOStrength);
 
         private static void ApplyRuntimeState(FFTOceanSurface surface, RuntimeBlendState state, Material oceanMaterial)
         {
@@ -164,6 +238,10 @@ namespace Water.Ocean
                 oceanMaterial.SetFloat(NormalStrengthId, state.NormalStrength);
                 oceanMaterial.SetFloat(RainRippleStrengthId, state.RainRippleStrength);
                 oceanMaterial.SetFloat(FogDistanceId, state.FogDistance);
+                if (oceanMaterial.HasProperty(CapillaryNormalStrengthId))
+                    oceanMaterial.SetFloat(CapillaryNormalStrengthId, state.CapillaryNormalStrength);
+                if (oceanMaterial.HasProperty(TroughAOStrengthId))
+                    oceanMaterial.SetFloat(TroughAOStrengthId, state.TroughAOStrength);
             }
             surface.RefreshSurfaceNow();
         }

@@ -10,6 +10,9 @@ namespace Water.Editor
     {
         private const string ReceiveShadowsProperty = "_ReceiveShadows";
         private const string DebugModeProperty = "_DebugMode";
+        private const string DebugSubModeProperty = "_DebugSubMode";
+        private const int WorldNormalMode = 1;
+        private const int ScatterSplitMode = 4;
         private const string UseFoamDetailProperty = "_UseFoamDetail";
         private const string FoamDetailTextureProperty = "_FoamDetailTex";
         private const string UseRefractionProperty = "_UseRefraction";
@@ -26,13 +29,16 @@ namespace Water.Editor
         {
             ("Colors & Atmosphere", new[] { "_ScatterColor", "_CrestColor", "_FoamColor", "_HorizonColor", "_ZenithColor" }),
             ("Lighting & Scatter", new[] { "_CrestScatter", "_ViewScatter", "_LightScatter", "_AmbientScatter",
-                "_ScatterShadowFloor", "_ReflectionStrength", "_SkyProbeBlend", "_SunSpecular", ReceiveShadowsProperty }),
+                "_ScatterShadowFloor", "_ReflectionStrength", "_SkyProbeBlend", "_SunSpecular",
+                "_SunAtmosphereGlow", "_SparkleStrength", "_SparkleRoughness", "_TroughAOStrength",
+                "_TroughAODepth", ReceiveShadowsProperty }),
             ("Roughness & Normals", new[] { "_Roughness", "_FoamRoughness", "_VarianceRoughnessStrength",
-                "_NormalStrength", "_NormalVariation" }),
+                "_NormalStrength", "_NormalVariation", "_CapillaryNormalStrength", "_CapillaryTiling",
+                "_CapillarySpeed", "_CapillaryDistance" }),
             ("Foam & Contact", new[] { "_FoamOpacity", "_ContactFoam", "_ContactWidth", "_FoamShadowFloor",
                 "_FoamAmbientTint", "_FoamSunDesaturation", UseFoamDetailProperty,
                 FoamDetailTextureProperty, "_FoamDetailTiling", "_FoamDetailStrength", "_FoamEdgeSoftness",
-                "_FoamFlowSpeed" }),
+                "_FoamFlowSpeed", "_SubsurfaceFoamColor", "_FoamWindDirection", "_FoamCapThreshold" }),
             ("Shallow Refraction", new[] { UseRefractionProperty, "_RefractionStrength", "_RefractionDepthScale",
                 "_RefractionAbsorption" }),
             ("Distance & Horizon Fog", new[] { "_DetailDistance", "_FoamDistance", "_FogDistance" }),
@@ -58,6 +64,10 @@ namespace Water.Editor
             ("BandLOD", "_DEBUG_MODE_BANDLOD")
         };
         private static readonly string[] DebugModeLabels = DebugModes.Select(mode => mode.Label).ToArray();
+
+        private static readonly string[] DebugViewLabels = DebugModeLabels
+            .Concat(new[] { "CapillaryNormal", "TroughAO" })
+            .ToArray();
 
         public override void OnGUI(MaterialEditor materialEditor, MaterialProperty[] properties)
         {
@@ -86,7 +96,15 @@ namespace Water.Editor
                         MaterialProperty property = FindProperty(propertyName, properties, propertyIsMandatory: false);
                         if (property != null)
                         {
-                            DrawProperty(materialEditor, property);
+                            if (propertyName == DebugModeProperty)
+                            {
+                                DrawDebugView(materialEditor, property,
+                                    FindProperty(DebugSubModeProperty, properties, propertyIsMandatory: false));
+                            }
+                            else
+                            {
+                                DrawProperty(materialEditor, property);
+                            }
                         }
                     }
                 }
@@ -168,6 +186,12 @@ namespace Water.Editor
             {
                 SetKeyword(material, keywordSpace, DebugModes[i].Keyword, i == debugMode);
             }
+
+            if (debugMode == 0 && material.HasProperty(DebugModeProperty) && material.HasProperty(DebugSubModeProperty)
+                && material.GetFloat(DebugSubModeProperty) != 0f)
+            {
+                material.SetFloat(DebugSubModeProperty, 0f);
+            }
         }
 
         private static bool DrawFoldoutHeader(string title, bool expanded)
@@ -179,6 +203,42 @@ namespace Water.Editor
             return expanded;
         }
 
+        private static void DrawDebugView(MaterialEditor editor, MaterialProperty modeProperty,
+            MaterialProperty subModeProperty)
+        {
+            int mode = GetDebugMode(modeProperty.floatValue);
+            int selection = mode;
+            bool supportsSubMode = subModeProperty != null;
+            bool canUseSubMode = supportsSubMode && (mode == WorldNormalMode || mode == ScatterSplitMode);
+            if (canUseSubMode && subModeProperty.floatValue >= 0.5f && subModeProperty.floatValue < 1.5f)
+            {
+                selection = DebugModes.Length + (mode == WorldNormalMode ? 0 : 1);
+            }
+
+            Rect position = EditorGUILayout.GetControlRect();
+            MaterialEditor.BeginProperty(position, modeProperty);
+            bool wasMixed = EditorGUI.showMixedValue;
+            EditorGUI.showMixedValue = modeProperty.hasMixedValue || (canUseSubMode && subModeProperty.hasMixedValue);
+            EditorGUI.BeginChangeCheck();
+            selection = EditorGUI.Popup(position, modeProperty.displayName, selection,
+                supportsSubMode ? DebugViewLabels : DebugModeLabels);
+            if (EditorGUI.EndChangeCheck())
+            {
+                editor.RegisterPropertyChangeUndo(modeProperty.displayName);
+                bool useSubMode = selection >= DebugModes.Length;
+                modeProperty.floatValue = useSubMode
+                    ? (selection == DebugModes.Length ? WorldNormalMode : ScatterSplitMode)
+                    : selection;
+                if (supportsSubMode)
+                {
+                    subModeProperty.floatValue = useSubMode ? 1f : 0f;
+                }
+            }
+
+            EditorGUI.showMixedValue = wasMixed;
+            MaterialEditor.EndProperty();
+        }
+
         private static void DrawProperty(MaterialEditor editor, MaterialProperty property)
         {
             if (property.name == FoamDetailTextureProperty || property.name == PlanarReflectionTextureProperty)
@@ -187,7 +247,7 @@ namespace Water.Editor
                 return;
             }
 
-            if (property.name != DebugModeProperty && property.name != ReceiveShadowsProperty
+            if (property.name != ReceiveShadowsProperty
                 && property.name != UseFoamDetailProperty && property.name != UseRefractionProperty
                 && property.name != UsePlanarReflectionProperty && property.name != UseCloudShadowProperty)
             {
@@ -201,20 +261,10 @@ namespace Water.Editor
             bool wasMixed = EditorGUI.showMixedValue;
             EditorGUI.showMixedValue = property.hasMixedValue;
             EditorGUI.BeginChangeCheck();
-            float value;
-            if (property.name == DebugModeProperty)
-            {
-                value = EditorGUI.Popup(position, property.displayName, GetDebugMode(property.floatValue), DebugModeLabels);
-            }
-            else
-            {
-                bool enabled = EditorGUI.Toggle(position, property.displayName, property.floatValue >= 0.5f);
-                value = enabled ? 1f : 0f;
-            }
-
+            bool enabled = EditorGUI.Toggle(position, property.displayName, property.floatValue >= 0.5f);
             if (EditorGUI.EndChangeCheck())
             {
-                property.floatValue = value;
+                property.floatValue = enabled ? 1f : 0f;
             }
 
             EditorGUI.showMixedValue = wasMixed;

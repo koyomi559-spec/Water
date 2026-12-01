@@ -17,6 +17,8 @@ public sealed class OceanSpectrumPresetEditModeTests
         from.normalStrength = 0.75f;
         from.rainRippleStrength = 0f;
         from.fogDistance = 100f;
+        from.capillaryNormalStrength = 0.125f;
+        from.troughAOStrength = 0.25f;
 
         to = ScriptableObject.CreateInstance<OceanSpectrumPreset>();
         to.bandWeights = new Vector4(4f, -3f, 2f, -1f);
@@ -24,6 +26,8 @@ public sealed class OceanSpectrumPresetEditModeTests
         to.normalStrength = 1.75f;
         to.rainRippleStrength = 1f;
         to.fogDistance = 300f;
+        to.capillaryNormalStrength = 0.625f;
+        to.troughAOStrength = 0.75f;
     }
 
     [TearDown]
@@ -33,13 +37,13 @@ public sealed class OceanSpectrumPresetEditModeTests
         Object.DestroyImmediate(from);
     }
 
-    [TestCase(-1f, 0f, 1f, 4f, 0.5f, 0.75f, 0f, 100f)]
-    [TestCase(0f, 0f, 1f, 4f, 0.5f, 0.75f, 0f, 100f)]
-    [TestCase(0.5f, 1f, 0f, 3f, 1f, 1.25f, 0.5f, 200f)]
-    [TestCase(1f, 4f, 0f, 2f, 1.5f, 1.75f, 1f, 300f)]
-    [TestCase(2f, 4f, 0f, 2f, 1.5f, 1.75f, 1f, 300f)]
+    [TestCase(-1f, 0f, 1f, 4f, 0.5f, 0.75f, 0f, 100f, 0.125f, 0.25f)]
+    [TestCase(0f, 0f, 1f, 4f, 0.5f, 0.75f, 0f, 100f, 0.125f, 0.25f)]
+    [TestCase(0.5f, 1f, 0f, 3f, 1f, 1.25f, 0.5f, 200f, 0.375f, 0.5f)]
+    [TestCase(1f, 4f, 0f, 2f, 1.5f, 1.75f, 1f, 300f, 0.625f, 0.75f)]
+    [TestCase(2f, 4f, 0f, 2f, 1.5f, 1.75f, 1f, 300f, 0.625f, 0.75f)]
     public void EvaluateBlend_ClampsTimeAndInterpolatedWeights(float t, float x, float y, float z,
-        float foam, float normal, float rain, float fog)
+        float foam, float normal, float rain, float fog, float capillary, float troughAO)
     {
         var state = OceanSpectrumPreset.EvaluateBlend(from, to, t);
 
@@ -48,6 +52,8 @@ public sealed class OceanSpectrumPresetEditModeTests
         Assert.That(state.NormalStrength, Is.EqualTo(normal));
         Assert.That(state.RainRippleStrength, Is.EqualTo(rain));
         Assert.That(state.FogDistance, Is.EqualTo(fog));
+        Assert.That(state.CapillaryNormalStrength, Is.EqualTo(capillary));
+        Assert.That(state.TroughAOStrength, Is.EqualTo(troughAO));
     }
 
     [Test]
@@ -64,6 +70,8 @@ public sealed class OceanSpectrumPresetEditModeTests
         Assert.That(defaults.NormalStrength, Is.EqualTo(1.35f));
         Assert.That(defaults.RainRippleStrength, Is.Zero);
         Assert.That(defaults.FogDistance, Is.EqualTo(360f));
+        Assert.That(defaults.CapillaryNormalStrength, Is.EqualTo(0.22f));
+        Assert.That(defaults.TroughAOStrength, Is.EqualTo(0.38f));
     }
 
     [Test]
@@ -111,6 +119,8 @@ public sealed class OceanSpectrumPresetEditModeTests
             Assert.That(material.GetFloat("_NormalStrength"), Is.EqualTo(1.25f));
             Assert.That(material.GetFloat("_RainRippleStrength"), Is.EqualTo(0.5f));
             Assert.That(material.GetFloat("_FogDistance"), Is.EqualTo(200f));
+            Assert.That(material.GetFloat("_CapillaryNormalStrength"), Is.EqualTo(0.375f));
+            Assert.That(material.GetFloat("_TroughAOStrength"), Is.EqualTo(0.5f));
             var properties = new MaterialPropertyBlock();
             ocean.GetComponent<MeshRenderer>().GetPropertyBlock(properties);
             Assert.That(properties.GetVector("_BandWeight"), Is.EqualTo(new Vector4(1f, 0f, 0f, 0f)));
@@ -127,6 +137,30 @@ public sealed class OceanSpectrumPresetEditModeTests
             Object.DestroyImmediate(material);
             Object.DestroyImmediate(ocean);
         }
+    }
+
+    [TestCase(BuiltInOceanProfile.GoldenCinematic, 13.5f, 160000f, 0.72f,
+        1.10f, 0.92f, 0.72f, 0.58f, 0.62f, 1.28f, 0.24f, 0.42f, 0f, 420f)]
+    [TestCase(BuiltInOceanProfile.CrystalShallows, 7.5f, 45000f, 0.55f,
+        0.65f, 0.70f, 0.68f, 0.62f, 0.28f, 1.05f, 0.28f, 0.22f, 0f, 520f)]
+    [TestCase(BuiltInOceanProfile.NordicStorm, 22f, 140000f, 0.32f,
+        1.28f, 1.18f, 1.05f, 0.95f, 1.25f, 1.50f, 0.18f, 0.58f, 0.55f, 240f)]
+    public void ApplyBuiltInProfile_SetsSpecifiedSeaState(BuiltInOceanProfile profile, float windSpeed, float fetch,
+        float swell, float band0, float band1, float band2, float band3, float foam, float normal, float capillary,
+        float troughAO, float rain, float fog)
+    {
+        OceanSpectrumPreset.ApplyBuiltInProfile(to, profile);
+
+        Assert.That(to.primaryWind.windSpeed, Is.EqualTo(windSpeed));
+        Assert.That(to.primaryWind.fetch, Is.EqualTo(fetch));
+        Assert.That(to.primaryWind.swell, Is.EqualTo(swell));
+        Assert.That(to.bandWeights, Is.EqualTo(new Vector4(band0, band1, band2, band3)));
+        Assert.That(to.foamOpacity, Is.EqualTo(foam));
+        Assert.That(to.normalStrength, Is.EqualTo(normal));
+        Assert.That(to.capillaryNormalStrength, Is.EqualTo(capillary));
+        Assert.That(to.troughAOStrength, Is.EqualTo(troughAO));
+        Assert.That(to.rainRippleStrength, Is.EqualTo(rain));
+        Assert.That(to.fogDistance, Is.EqualTo(fog));
     }
 
     [Test]

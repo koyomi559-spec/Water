@@ -1,3 +1,4 @@
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -87,6 +88,27 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
         }
     }
 
+    [TestCase("_CapillaryNormalStrength", 0.22f)]
+    [TestCase("_CapillaryTiling", 3.2f)]
+    [TestCase("_CapillarySpeed", 0.45f)]
+    [TestCase("_CapillaryDistance", 55f)]
+    [TestCase("_TroughAOStrength", 0.38f)]
+    [TestCase("_TroughAODepth", 2.6f)]
+    [TestCase("_DebugSubMode", 0f)]
+    public void FFTOceanShader_B001ScalarPropertiesHaveExpectedDefaults(string propertyName, float value)
+    {
+        var material = new Material(FindOceanShader());
+        try
+        {
+            Assert.That(material.HasProperty(propertyName), Is.True);
+            Assert.That(material.GetFloat(propertyName), Is.EqualTo(value).Within(1e-6f));
+        }
+        finally
+        {
+            Object.DestroyImmediate(material);
+        }
+    }
+
     [Test]
     public void FFTOceanShader_PlanarReflectionTextureDefaultsToBlack()
     {
@@ -102,15 +124,21 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
     {
         LocalKeywordSpace keywordSpace = FindOceanShader().keywordSpace;
         AssertLocalKeyword(keywordSpace, ReceiveShadowsOffKeyword);
+        Assert.That(keywordSpace.keywords.Where(keyword => keyword.name.StartsWith("_DEBUG_MODE_",
+                System.StringComparison.Ordinal)).Select(keyword => keyword.name),
+            Is.EquivalentTo(DebugKeywords));
         foreach (string name in DebugKeywords)
         {
             AssertLocalKeyword(keywordSpace, name);
         }
     }
 
-    [TestCase(0f)]
-    [TestCase(1f)]
-    public void FFTOceanShaderGUI_ValidateMaterial_SyncsReceiveShadowsAndExclusiveDebugKeywords(float receiveShadows)
+    [TestCase(0f, 0f)]
+    [TestCase(0f, 1f)]
+    [TestCase(1f, 0f)]
+    [TestCase(1f, 1f)]
+    public void FFTOceanShaderGUI_ValidateMaterial_SyncsReceiveShadowsAndExclusiveDebugKeywords(float receiveShadows,
+        float debugSubMode)
     {
         var shader = FindOceanShader();
         var material = new Material(shader);
@@ -133,8 +161,11 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
             for (int mode = debugKeywords.Length; mode >= 0; mode--)
             {
                 material.SetFloat("_DebugMode", mode);
+                material.SetFloat("_DebugSubMode", debugSubMode);
                 gui.ValidateMaterial(material);
 
+                Assert.That(material.GetFloat("_DebugMode"), Is.EqualTo((float)mode));
+                Assert.That(material.GetFloat("_DebugSubMode"), Is.EqualTo(mode == 0 ? 0f : debugSubMode));
                 Assert.That(material.IsKeywordEnabled(in shadowsOff), Is.EqualTo(expectShadowsOff));
                 for (int i = 0; i < debugKeywords.Length; i++)
                 {
