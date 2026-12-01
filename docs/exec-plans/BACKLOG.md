@@ -9,8 +9,8 @@
 
 - [x] **BL-001｜修复 `SunOfSines.shader` UTF-8 BOM**：已移除文件头 `EF BB BF`，`shader_static_audit.py Assets/Shader` 全目录达到 0 Error。
 - [x] **BL-001b｜Quick Lookdev 首轮写实校准**：已切换 ACES + 抬高 Bloom 阈值 + 同步海天写实色板（Commit `81f5b4c`）。
-- [ ] **BL-002｜冻结 Golden Visual Baseline（3 机位）**：在海洋首轮 Shader 升级完成 Lookdev 矩阵验图后，锁定 `CAM-01-CloseBuoy`、`CAM-02-MidSunPath`、`CAM-03-HorizonLOD` 黄金截图至 `docs/graphics-lab/baselines/` 并更新 [VISUAL_PRIORITY.md](../graphics-lab/VISUAL_PRIORITY.md)。
-- [ ] **BL-003｜建立 `.asmdef` 与基础 EditMode / PlayMode 冒烟测试**：当前 `com.unity.test-framework` 已安装但 `Assets/` 尚无测试程序集与自动化回归用例（由 Neon 在 Phase 3 建立）。
+- [x] **BL-002｜冻结 Golden Visual Baseline（3 机位）**：已完成 4 时段 Lookdev 矩阵验图与 `CAM-01-CloseBuoy`、`CAM-02-MidSunPath`、`CAM-03-HorizonLOD` 黄金截图冻结至 `docs/graphics-lab/baselines/`，并更新 [VISUAL_PRIORITY.md](../graphics-lab/VISUAL_PRIORITY.md)（`F007`）。
+- [x] **BL-003｜建立 `.asmdef` 与基础 EditMode / PlayMode 冒烟测试**：已建立 4 层 `.asmdef` 与 45 项 EditMode + 1 项 PlayMode 自动化回归用例（`F001`~`F006`）。
 
 ---
 
@@ -19,19 +19,14 @@
 > 按用户定调：**先做写实海洋 + 预留 5 项接口，完成后再进入体积云/ToD 里程碑**。全部切片须符合 [VISUAL_SPEC.md](../design-system/VISUAL_SPEC.md) 并在 4 时段 Lookdev 矩阵下通过 `game_view` 验收。
 
 ### P0（Phase A 必做核心切片）
-- [ ] **BL-A00｜`_DEBUG_MODE` 调试视图与 `ShaderGUI`**：增加 `[KeywordEnum(None, WorldNormal, SlopeVariance, FoamMask, ScatterSplit, Specular, RefractionDepth, BandLOD)]`（`shader_feature_local_fragment`）与分组 `ShaderGUI`。
-- [ ] **BL-A01｜`_SlopeAndJacobian.b` LEAN / Toksvig 远景高光抗锯齿 + 波峰斜率去 `abs`**：利用闲置 `.b` 通道存坡度二阶矩 $s_x^2 + s_z^2$ 推导次像素方差粗糙度，**彻底消除 Quick Lookdev 中暴露的远海地平线亮白反光带**；同步修正 `InitialSpectrum.compute` 波峰斜率 `abs` 偏钝问题。
-- [ ] **BL-A02｜平铺白沫细节贴图 + 接触泡沫颗粒感升级**：引入无缝泡沫网纹纹理做阈值腐蚀，替换当前均匀“白雾状”泡沫；保持航标水线接触过渡自然锐利。
-- [ ] **BL-A03｜接入 `_CameraOpaqueTexture` 实现浅水折射与 Beer-Lambert 深度吸收**：配合折射深度防渗色校验（需 Neon 在闸门 2 核验开启 URP `RequireOpaqueTexture`）。
-- [ ] **BL-A04｜落地 5 项体积云 / 天气 / ToD 预留接口**：
-  1. `FFTOceanAtmosphere.hlsl` 全局大气色/雾效接口（`_OCEAN_GLOBAL_ATMOSPHERE`）+ 本地材质回退；
-  2. 可插拔反射接口 `EvaluateOceanReflection`（暴露 `_SkyProbeBlend` + 预留 `_PlanarReflectionTex` / `_OCEAN_PLANAR_REFLECTION`）；
-  3. `SampleCloudTransmittance(positionWS)` 云影透射率钩子（`_OCEAN_CLOUD_SHADOW`，默认返回 `1.0h`）；
-  4. 动态阴影底亮/泡沫环境光自适应（替换写死 `kScatterInShadow`/`kFoamInShadow`/`kFoamNeutralLight`，防止黑夜白沫自发光）+ 预留 `_RainRippleStrength` 接口；
-  5. `Receive Shadows` 关键字修复（`_RECEIVE_SHADOWS_OFF`）、`FFTOceanSurface` 迁至 `beginCameraRendering`、`double` 模拟时钟、泡沫步长钳制与 `Kernel.IsValid` 防护。
+- [x] **BL-A00｜`_DEBUG_MODE` 调试视图与 `ShaderGUI`**：已接入 7 项调试视图（`shader_feature_local_fragment`）与折叠分组 `FFTOceanShaderGUI`（`F002`）。
+- [x] **BL-A01｜`_SlopeAndJacobian.b` LEAN / Toksvig 远景高光抗锯齿 + 波峰斜率去 `abs`**：已完成 Compute 斜率修正、二阶矩写入与 LEAN 方差粗糙度，彻底消除远海亮白反光带（`F003`）。
+- [x] **BL-A02｜平铺白沫细节贴图 + 接触泡沫颗粒感升级**：已接入 `_OCEAN_FOAM_DETAIL` 双尺度阈值腐蚀与 `OceanFoamDetail.png` 程序化无缝纹理（`F004`）。
+- [x] **BL-A03｜接入 `_CameraOpaqueTexture` 实现浅水折射与 Beer-Lambert 深度吸收**：已完成相机级 `RequiresOpaqueTexture`、前景防渗色与 Beer-Lambert 深度吸收（`F005`）。
+- [x] **BL-A04｜落地 5 项体积云 / 天气 / ToD 预留接口**：已完成全局大气、可插拔反射（`_SkyProbeBlend` + `_OCEAN_PLANAR_REFLECTION`）、云影透射率（`_OCEAN_CLOUD_SHADOW`）、昼夜防白沫自发光光比 + `_RainRippleStrength` 与 `beginCameraRendering` 迁移（`F001` + `F006`）。
 
 ### P1 / P2（Phase A 延展与可维护性）
-- [ ] **BL-A05｜引入 `OceanSpectrumPreset`（ScriptableObject）**：集中管理 4 波段风场与泡沫参数，为后续天气系统平滑过渡（`BandWeights` + 预设混合）打底。
+- [x] **BL-A05｜引入 `OceanSpectrumPreset`（ScriptableObject）**：已实现 4 波段 `OceanSpectrumPreset`、`EvaluateBlend` 与运行时不重算 $H_0(k)$ 的平滑权重插值接口（`F006`）。
 - [ ] **BL-A06｜按分辨率特化 `groupshared` 与移动端 `ARGBHalf` 回退**：突破 32 KiB 固定共享内存声明，兼容 16 KiB LDS 设备。
 - [ ] **BL-A07｜`AsyncGPUReadback` 低 Mip 浮力采样与水下视角支持**：驱动航标随浪摇摆及水下 Snell's Window。
 - [ ] **BL-A08｜整理学习示例目录与 `WaterPlaneCreator.cs`**：修复注释乱码/不一致、处理超 65535 顶点 `IndexFormat.UInt32` 与残留 `Debug.Log`。

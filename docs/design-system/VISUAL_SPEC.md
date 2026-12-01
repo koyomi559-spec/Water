@@ -85,9 +85,9 @@
 
 | 机位 ID | 观测焦点 | 相机坐标 `[x, y, z]` | 欧拉角 `[rx, ry, rz]` / 目标 | FOV | 状态 |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| `CAM-01-CloseBuoy` | 近景主波法线、碎沫纹理、浅水折射与航标接触/阴影（P0+P1） | `<待锁定并抓帧>` | `<待锁定>` | `60` | `PENDING_CAPTURE` |
-| `CAM-02-MidSunPath` | 中景大面、太阳碎光带、菲涅尔与深海散射对比（P0+P1） | `[0, 5.4, -16]` | `[10, 0, 0]` | `60` | 已于 Lookdev 实拍验证 |
-| `CAM-03-HorizonLOD` | 远海地平线雾衔接、LEAN 抗锯齿（无亮白反光带）与去平铺（P1+P2） | `<待锁定并抓帧>` | `<待锁定>` | `60` | `PENDING_CAPTURE` |
+| `CAM-01-CloseBuoy` | 近景主波法线、碎沫纹理、浅水折射与航标接触/阴影（P0+P1） | `[5.0, 3.0, 4.5]` | `[17.564, 42.709, 0.0]` | `60` | 已冻结（[cam01-close-buoy.png](../graphics-lab/baselines/cam01-close-buoy.png)） |
+| `CAM-02-MidSunPath` | 中景大面、太阳碎光带、菲涅尔与深海散射对比（P0+P1） | `[0, 5.4, -16]` | `[10, 0, 0]` | `60` | 已冻结（[cam02-mid-sunpath.png](../graphics-lab/baselines/cam02-mid-sunpath.png)） |
+| `CAM-03-HorizonLOD` | 远海地平线雾衔接、LEAN 抗锯齿（无亮白反光带）与去平铺（P1+P2） | `[-8.0, 14.0, -34.0]` | `[8.0, 342.0, 0.0]` | `60` | 已冻结（[cam03-horizon-lod.png](../graphics-lab/baselines/cam03-horizon-lod.png)） |
 
 - **多波段与天气平滑过渡原则**：4 波段 FFT（`256 / 91 / 23 / 5.3 m`）运行时严禁直接重算 `H0(k)` 造成波形跳闪；后续天气强弱过渡统一通过 `OceanSpectrumPreset`（ScriptableObject）驱动 `BandWeights` 与材质参数平滑插值。
 
