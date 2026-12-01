@@ -15,6 +15,9 @@ half4 _OceanGlobalFogColor;
 float _OceanGlobalFogDistance;
 float _OceanGlobalAmbientScale;
 
+// x = activeWeight, y = invWidth, z = invHeight, w = isRenderingPlanarReflection
+float4 _OceanPlanarReflectionParams;
+
 // A zero cloud weight keeps the legacy atmosphere path active.
 float4 _OceanCloudParams0;    // weight, coverage, density, altitude in metres
 float4 _OceanCloudParams1;    // world scale, softness, shadow strength, silver lining

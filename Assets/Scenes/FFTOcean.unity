@@ -505,7 +505,8 @@ GameObject:
   - component: {fileID: 247083890}
   - component: {fileID: 247083891}
   - component: {fileID: 247083892}
-  m_Layer: 0
+  - component: {fileID: 247083893}
+  m_Layer: 4
   m_Name: FFTOcean
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -832,6 +833,32 @@ MonoBehaviour:
   displacementAndFoam: {fileID: 0}
   slopeAndJacobian: {fileID: 0}
   foamMask: {fileID: 0}
+--- !u!114 &247083893
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 247083884}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bfee736f641b9f941bd932ff74050449, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  planeTransform: {fileID: 247083885}
+  planeHeightOffset: 0
+  clipPlaneOffset: 0.07
+  resolutionScale: 0.5
+  maxResolution: 1280
+  rendererIndex: 1
+  renderShadows: 0
+  allowHDR: 1
+  renderInSceneView: 1
+  reflectionMask:
+    serializedVersion: 2
+    m_Bits: 4294967279
+  excludedRenderers:
+  - {fileID: 247083888}
 --- !u!1 &961739749
 GameObject:
   m_ObjectHideFlags: 0
