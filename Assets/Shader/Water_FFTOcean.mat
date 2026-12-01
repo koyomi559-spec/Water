@@ -12,6 +12,7 @@ Material:
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords:
+  - _OCEAN_CLOUD_SHADOW
   - _OCEAN_FOAM_DETAIL
   - _OCEAN_REFRACTION
   m_InvalidKeywords:
@@ -69,10 +70,15 @@ Material:
     m_Ints: []
     m_Floats:
     - _AmbientScatter: 0.34
+    - _CapillaryDistance: 55
+    - _CapillaryNormalStrength: 0.24
+    - _CapillarySpeed: 0.45
+    - _CapillaryTiling: 3.2
     - _ContactFoam: 0.78
     - _ContactWidth: 1.05
     - _CrestScatter: 0.68
     - _DebugMode: 0
+    - _DebugSubMode: 0
     - _DetailDistance: 360
     - _FoamAmbientTint: 0.45
     - _FoamCapThreshold: 0.44
@@ -81,13 +87,13 @@ Material:
     - _FoamDistance: 300
     - _FoamEdgeSoftness: 0.18
     - _FoamFlowSpeed: 0.03
-    - _FoamOpacity: 0.9
+    - _FoamOpacity: 0.62
     - _FoamRoughness: 0.42
     - _FoamShadowFloor: 0.27
     - _FoamSunDesaturation: 0.35
-    - _FogDistance: 360
+    - _FogDistance: 420
     - _LightScatter: 0.14
-    - _NormalStrength: 1.35
+    - _NormalStrength: 1.28
     - _NormalVariation: 0.45
     - _PlanarReflectionBlend: 1
     - _PlanarReflectionDistortion: 0.04
@@ -103,7 +109,9 @@ Material:
     - _SparkleStrength: 0.78
     - _SunAtmosphereGlow: 1
     - _SunSpecular: 1.12
-    - _UseCloudShadow: 0
+    - _TroughAODepth: 2.6
+    - _TroughAOStrength: 0.42
+    - _UseCloudShadow: 1
     - _UseFoamDetail: 1
     - _UsePlanarReflection: 0
     - _UseRefraction: 1

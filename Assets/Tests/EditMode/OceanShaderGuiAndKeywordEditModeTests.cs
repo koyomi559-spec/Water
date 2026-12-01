@@ -180,6 +180,39 @@ public sealed class OceanShaderGuiAndKeywordEditModeTests
         }
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void FFTOceanShaderGUI_CloudShadowReusesOnlySpecularKeyword(bool validateMaterial)
+    {
+        Shader shader = FindOceanShader();
+        var material = new Material(shader);
+        try
+        {
+            LocalKeyword stale = shader.keywordSpace.FindKeyword("_DEBUG_MODE_SCATTERSPLIT");
+            material.SetKeyword(in stale, true);
+            material.SetFloat("_DebugMode", 5f);
+            material.SetFloat("_DebugSubMode", 1f);
+
+            if (validateMaterial)
+                new FFTOceanShaderGUI().ValidateMaterial(material);
+            else
+                FFTOceanShaderGUI.SyncKeywords(material);
+
+            Assert.That(material.GetFloat("_DebugMode"), Is.EqualTo(5f));
+            Assert.That(material.GetFloat("_DebugSubMode"), Is.EqualTo(1f));
+            Assert.That(material.enabledKeywords.Where(keyword => keyword.name.StartsWith("_DEBUG_MODE_",
+                    System.StringComparison.Ordinal)).Select(keyword => keyword.name),
+                Is.EquivalentTo(new[] { "_DEBUG_MODE_SPECULAR" }));
+            Assert.That(shader.keywordSpace.keywords.Where(keyword => keyword.name.StartsWith("_DEBUG_MODE_",
+                    System.StringComparison.Ordinal)).Select(keyword => keyword.name),
+                Is.EquivalentTo(DebugKeywords));
+        }
+        finally
+        {
+            Object.DestroyImmediate(material);
+        }
+    }
+
     [TestCase(0f, false)]
     [TestCase(0.49f, false)]
     [TestCase(0.5f, true)]

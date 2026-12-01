@@ -12,7 +12,6 @@ namespace Water.Editor
         private const string DebugModeProperty = "_DebugMode";
         private const string DebugSubModeProperty = "_DebugSubMode";
         private const int WorldNormalMode = 1;
-        private const int ScatterSplitMode = 4;
         private const string UseFoamDetailProperty = "_UseFoamDetail";
         private const string FoamDetailTextureProperty = "_FoamDetailTex";
         private const string UseRefractionProperty = "_UseRefraction";
@@ -65,8 +64,15 @@ namespace Water.Editor
         };
         private static readonly string[] DebugModeLabels = DebugModes.Select(mode => mode.Label).ToArray();
 
+        private static readonly (string Label, int BaseMode)[] DebugSubModes =
+        {
+            ("CapillaryNormal", WorldNormalMode),
+            ("TroughAO", 4),
+            ("CloudShadow", 5)
+        };
+
         private static readonly string[] DebugViewLabels = DebugModeLabels
-            .Concat(new[] { "CapillaryNormal", "TroughAO" })
+            .Concat(DebugSubModes.Select(view => view.Label))
             .ToArray();
 
         public override void OnGUI(MaterialEditor materialEditor, MaterialProperty[] properties)
@@ -209,10 +215,11 @@ namespace Water.Editor
             int mode = GetDebugMode(modeProperty.floatValue);
             int selection = mode;
             bool supportsSubMode = subModeProperty != null;
-            bool canUseSubMode = supportsSubMode && (mode == WorldNormalMode || mode == ScatterSplitMode);
+            int subModeIndex = System.Array.FindIndex(DebugSubModes, view => view.BaseMode == mode);
+            bool canUseSubMode = supportsSubMode && subModeIndex >= 0;
             if (canUseSubMode && subModeProperty.floatValue >= 0.5f && subModeProperty.floatValue < 1.5f)
             {
-                selection = DebugModes.Length + (mode == WorldNormalMode ? 0 : 1);
+                selection = DebugModes.Length + subModeIndex;
             }
 
             Rect position = EditorGUILayout.GetControlRect();
@@ -227,7 +234,7 @@ namespace Water.Editor
                 editor.RegisterPropertyChangeUndo(modeProperty.displayName);
                 bool useSubMode = selection >= DebugModes.Length;
                 modeProperty.floatValue = useSubMode
-                    ? (selection == DebugModes.Length ? WorldNormalMode : ScatterSplitMode)
+                    ? DebugSubModes[selection - DebugModes.Length].BaseMode
                     : selection;
                 if (supportsSubMode)
                 {

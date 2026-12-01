@@ -492,8 +492,10 @@ Shader "Water/FFT Ocean"
                 // 将反射向量抬升至地平线以上，避免陡峭波面反射出地平线以下的黑底
                 reflected.y = max(0.001, reflected.y);
                 reflected = normalize(reflected);
-                half3 sky = SampleAtmosphereSkyWithSun(reflected, atmosphere, sun.direction, sun.color,
-                    (half)_SunAtmosphereGlow);
+                half cloudTrans;
+                half3 sky = SampleAtmosphereSkyWithSunAndClouds(positionWS, reflected, atmosphere,
+                    sun.direction, sun.color, (half)_SunAtmosphereGlow,
+                    saturate(1.0h - (half)roughnessRoot * 0.65h), cloudTrans);
                 half3 probe = GlossyEnvironmentReflection(reflected, positionWS, roughnessRoot, 1.0h, screenUV);
                 half3 reflection = lerp(sky, probe, saturate((half)_SkyProbeBlend));
             #if defined(_OCEAN_PLANAR_REFLECTION)
@@ -504,29 +506,39 @@ Shader "Water/FFT Ocean"
                 return reflection * _ReflectionStrength;
             }
 
-            half SampleCloudTransmittance(float3 positionWS)
+            half SampleCloudTransmittance(float3 positionWS, float3 sunDirection)
             {
+                half cloudTransmittance = 1.0h;
             #if defined(_OCEAN_CLOUD_SHADOW)
-                // 矩阵将世界坐标投影至平台 GPU 裁剪空间，投影范围外保持全透射。
-                float4 clip = mul(_OceanCloudShadowMatrix, float4(positionWS, 1.0));
-                if (clip.w <= 0.0)
-                    return 1.0h;
-
-                float3 ndc = clip.xyz / clip.w;
-                float2 uv = ndc.xy * 0.5 + 0.5;
-                if (any(uv < 0.0) || any(uv > 1.0)
-                    || ndc.z < min(UNITY_NEAR_CLIP_VALUE, UNITY_RAW_FAR_CLIP_VALUE)
-                    || ndc.z > max(UNITY_NEAR_CLIP_VALUE, UNITY_RAW_FAR_CLIP_VALUE))
-                    return 1.0h;
-
+                UNITY_BRANCH
+                if (_OceanCloudShadowParams.y > 0.5)
+                {
+                    // 矩阵将世界坐标投影至平台 GPU 裁剪空间，投影范围外保持全透射。
+                    float4 clip = mul(_OceanCloudShadowMatrix, float4(positionWS, 1.0));
+                    if (clip.w > 0.0)
+                    {
+                        float3 ndc = clip.xyz / clip.w;
+                        float2 uv = ndc.xy * 0.5 + 0.5;
+                        if (all(uv >= 0.0) && all(uv <= 1.0)
+                            && ndc.z >= min(UNITY_NEAR_CLIP_VALUE, UNITY_RAW_FAR_CLIP_VALUE)
+                            && ndc.z <= max(UNITY_NEAR_CLIP_VALUE, UNITY_RAW_FAR_CLIP_VALUE))
+                        {
             #if UNITY_UV_STARTS_AT_TOP
-                uv.y = 1.0 - uv.y;
+                            uv.y = 1.0 - uv.y;
             #endif
-                half transmittance = SAMPLE_TEXTURE2D_LOD(_OceanCloudShadowMap, sampler_OceanCloudShadowMap, uv, 0).r;
-                return lerp(1.0h, transmittance, saturate((half)_OceanCloudShadowParams.x));
-            #else
-                return 1.0h;
+                            half transmittance =
+                                SAMPLE_TEXTURE2D_LOD(_OceanCloudShadowMap, sampler_OceanCloudShadowMap, uv, 0).r;
+                            cloudTransmittance = lerp(1.0h, transmittance, saturate((half)_OceanCloudShadowParams.x));
+                        }
+                    }
+                }
+                else
+                {
+                    cloudTransmittance =
+                        EvaluateProceduralCloudTransmittance(positionWS, sunDirection, ResolveOceanClouds());
+                }
             #endif
+                return cloudTransmittance;
             }
 
             // 综合计算单像素的受光水体颜色与白沫合成：
@@ -541,7 +553,7 @@ Shader "Water/FFT Ocean"
                 float nv = max(saturate(dot(normal, view)), 0.001);
                 float nl = saturate(dot(normal, sun.direction));
                 float visibility = sun.shadowAttenuation * sun.distanceAttenuation;
-                half cloudVisibility = SampleCloudTransmittance(input.positionWS);
+                half cloudVisibility = SampleCloudTransmittance(input.positionWS, sun.direction);
                 float directVisibility = visibility * cloudVisibility;
 
                 // 将未解析坡度方差加到泡沫调制后的基础粗糙度平方，统一驱动高光、菲涅尔和反射。
@@ -585,6 +597,9 @@ Shader "Water/FFT Ocean"
             #if defined(_DEBUG_MODE_SCATTERSPLIT)
                 return scatter + ambientBody;
             #elif defined(_DEBUG_MODE_SPECULAR)
+                UNITY_BRANCH
+                if (_DebugSubMode >= 0.5 && _DebugSubMode < 1.5)
+                    directSpecular = cloudVisibility.xxx;
                 return directSpecular;
             #else
                 float troughAO = EvaluateTroughAO(input.waveHeight, normal, foam);

@@ -59,7 +59,9 @@ Shader "Water/FFT Ocean Sky"
                 // 读取场景主方向光（太阳方向与颜色）
                 Light sun = GetMainLight();
                 // 与海面反射/远雾共用的太阳大气米氏散射
-                half3 sky = SampleAtmosphereSkyWithSun(ray, atmosphere, sun.direction, sun.color, 1.0h);
+                half cloudTransmittance;
+                half3 sky = SampleAtmosphereSkyWithSunAndClouds(_WorldSpaceCameraPos, ray, atmosphere,
+                    sun.direction, sun.color, 1.0h, 1.0h, cloudTransmittance);
                 // 视线方向与太阳方向的余弦夹角（越接近 1 越正对太阳）
                 float alignment = saturate(dot(ray, sun.direction));
                 float upFade = smoothstep(-0.02, 0.06, ray.y);
@@ -67,7 +69,12 @@ Shader "Water/FFT Ocean Sky"
                 // 内晕 + 日盘边缘 + HDR 日盘核心（触发高阈值 Bloom，夜间随太阳落下归零）
                 float innerCorona = pow(alignment, 800.0) * 0.24;
                 float diskCore = smoothstep(0.999950, 0.999980, alignment);
-                half3 sunRadiance = sun.color * ((innerCorona + diskCore * 2.4) * upFade * sunUp);
+                half t = saturate(cloudTransmittance);
+                half t2 = t * t;
+                half diskMask = (t2 * t2) * (half)smoothstep(0.35, 0.85, (float)t);
+                half coronaMask = (half)pow(max((float)t, 1e-4), 1.4);
+                half3 sunRadiance = sun.color * (((half)innerCorona * coronaMask
+                    + (half)(diskCore * 2.4) * diskMask) * (half)upFade * sunUp);
                 return half4(sky + sunRadiance, 1.0);
             }
             ENDHLSL
