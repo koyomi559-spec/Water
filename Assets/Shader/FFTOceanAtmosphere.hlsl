@@ -59,4 +59,36 @@ half3 EvaluateAtmosphereFog(half3 color, float distanceWS, OceanAtmosphere atmos
     return lerp(color, atmosphere.fogColor, (half)fog);
 }
 
+// 太阳大气前向（米氏）散射：宽晕 + 中晕，地平线附近偏暖；太阳落入地平线以下时严格归零。
+half3 EvaluateSunAtmosphereScatter(float3 ray, OceanAtmosphere atmosphere, float3 sunDirection,
+    half3 sunColor, half glowStrength)
+{
+    half sunUp = (half)smoothstep(-0.08, 0.18, sunDirection.y);
+    half horizonBand = (half)pow(1.0 - saturate(ray.y), 3.5);
+    float alignment = saturate(dot(ray, sunDirection));
+    half broadMie = (half)pow(alignment, 5.0) * (0.020h + 0.055h * horizonBand);
+    half midMie = (half)pow(alignment, 42.0) * (0.055h + 0.040h * horizonBand);
+    half3 mieTint = sunColor * lerp(half3(0.86h, 0.91h, 1.0h), half3(1.08h, 0.96h, 0.82h), horizonBand);
+    return mieTint * ((broadMie + midMie) * sunUp * max(0.0h, glowStrength));
+}
+
+half3 SampleAtmosphereSkyWithSun(float3 ray, OceanAtmosphere atmosphere, float3 sunDirection,
+    half3 sunColor, half glowStrength)
+{
+    return SampleAtmosphereSky(ray, atmosphere)
+        + EvaluateSunAtmosphereScatter(ray, atmosphere, sunDirection, sunColor, glowStrength);
+}
+
+// 与天空盒同源的远雾：雾目标色叠加水平化视线方向上的太阳大气散射，保证太阳下方海平线无色差。
+half3 EvaluateAtmosphereFogWithSun(half3 color, float distanceWS, float3 rayToSurface,
+    OceanAtmosphere atmosphere, float3 sunDirection, half3 sunColor, half glowStrength)
+{
+    float3 horizonRay = normalize(float3(rayToSurface.x, max(0.0, rayToSurface.y), rayToSurface.z));
+    half3 fogTarget = atmosphere.fogColor
+        + EvaluateSunAtmosphereScatter(horizonRay, atmosphere, sunDirection, sunColor, glowStrength);
+    float fogDistance = max(distanceWS / max(1.0, atmosphere.fogDistance), 1e-6);
+    float fog = 1.0 - exp(-pow(fogDistance, 1.45));
+    return lerp(color, fogTarget, (half)fog);
+}
+
 #endif

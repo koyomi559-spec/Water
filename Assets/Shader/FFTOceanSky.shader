@@ -54,20 +54,21 @@ Shader "Water/FFT Ocean Sky"
             {
                 // 归一化天空视线方向
                 float3 ray = normalize(input.direction);
-                // 仰角因子：地平线以下为 0，用于压制海平面以下不应出现的太阳光晕
-                float up = saturate(ray.y);
                 // 与海面共享同一天空渐变函数
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, 420.0);
-                half3 sky = SampleAtmosphereSky(ray, atmosphere);
                 // 读取场景主方向光（太阳方向与颜色）
                 Light sun = GetMainLight();
+                // 与海面反射/远雾共用的太阳大气米氏散射
+                half3 sky = SampleAtmosphereSkyWithSun(ray, atmosphere, sun.direction, sun.color, 1.0h);
                 // 视线方向与太阳方向的余弦夹角（越接近 1 越正对太阳）
                 float alignment = saturate(dot(ray, sun.direction));
-                // 太阳周围的大气前向散射柔和光晕
-                float glow = pow(alignment, 96.0) * up * 0.28;
-                // 高阈值平滑阶跃形成锐利的太阳圆盘轮廓
-                float disk = smoothstep(0.99989, 0.99996, alignment);
-                return half4(sky + sun.color * (glow + disk * 1.5), 1.0);
+                float upFade = smoothstep(-0.02, 0.06, ray.y);
+                half sunUp = (half)smoothstep(-0.08, 0.12, sun.direction.y);
+                // 内晕 + 日盘边缘 + HDR 日盘核心（触发高阈值 Bloom，夜间随太阳落下归零）
+                float innerCorona = pow(alignment, 800.0) * 0.24;
+                float diskCore = smoothstep(0.999950, 0.999980, alignment);
+                half3 sunRadiance = sun.color * ((innerCorona + diskCore * 2.4) * upFade * sunUp);
+                return half4(sky + sunRadiance, 1.0);
             }
             ENDHLSL
         }
