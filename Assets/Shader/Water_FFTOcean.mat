@@ -69,8 +69,8 @@ Material:
     m_Ints: []
     m_Floats:
     - _AmbientScatter: 0.34
-    - _ContactFoam: 0.55
-    - _ContactWidth: 0.75
+    - _ContactFoam: 0.78
+    - _ContactWidth: 1.05
     - _CrestScatter: 0.68
     - _DebugMode: 0
     - _DetailDistance: 360
@@ -94,18 +94,20 @@ Material:
     - _RainRippleStrength: 0
     - _ReceiveShadows: 1
     - _ReflectionStrength: 1.05
-    - _RefractionDepthScale: 4.5
-    - _RefractionStrength: 0.035
-    - _Roughness: 0.135
+    - _RefractionDepthScale: 2.1
+    - _RefractionStrength: 0.042
+    - _Roughness: 0.095
     - _ScatterShadowFloor: 0.23
     - _SkyProbeBlend: 0.32
+    - _SparkleRoughness: 0.032
+    - _SparkleStrength: 0.78
     - _SunAtmosphereGlow: 1
-    - _SunSpecular: 1.05
+    - _SunSpecular: 1.12
     - _UseCloudShadow: 0
     - _UseFoamDetail: 1
     - _UsePlanarReflection: 0
     - _UseRefraction: 1
-    - _VarianceRoughnessStrength: 0.28
+    - _VarianceRoughnessStrength: 0.48
     - _ViewScatter: 0.54
     m_Colors:
     - _BandTexelOffset: {r: 0, g: 0, b: 0, a: 0}
@@ -116,7 +118,7 @@ Material:
     - _FoamWindDirection: {r: -0.31, g: -0.95, b: 2.4, a: 0.58}
     - _GridCenter: {r: 0, g: 0, b: 0, a: 0}
     - _HorizonColor: {r: 0.54, g: 0.67, b: 0.78, a: 1}
-    - _RefractionAbsorption: {r: 0.42, g: 0.16, b: 0.08, a: 1}
+    - _RefractionAbsorption: {r: 0.72, g: 0.28, b: 0.16, a: 1}
     - _ScatterColor: {r: 0.024, g: 0.215, b: 0.345, a: 1}
     - _SubsurfaceFoamColor: {r: 0.2, g: 0.56, b: 0.6, a: 1}
     - _ZenithColor: {r: 0.035, g: 0.15, b: 0.36, a: 1}

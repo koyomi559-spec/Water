@@ -53,6 +53,8 @@ Shader "Water/FFT Ocean"
         _FoamWindDirection ("Foam Streak Dir (XZ, Stretch, Mix)", Vector) = (-0.31, -0.95, 2.4, 0.55)
         _FoamCapThreshold ("Whitecap Core Threshold", Range(0.1, 0.95)) = 0.48
         _SunAtmosphereGlow ("Sun Atmosphere Glow", Range(0, 2)) = 1.0
+        _SparkleStrength ("Sun Sparkle Lobe", Range(0, 2)) = 0.65
+        _SparkleRoughness ("Sun Sparkle Roughness", Range(0.015, 0.12)) = 0.032
 
         [Toggle(_OCEAN_REFRACTION)] _UseRefraction ("Enable Shallow Refraction", Float) = 0
         _RefractionStrength ("Refraction Distortion", Range(0, 0.15)) = 0.035
@@ -171,6 +173,7 @@ Shader "Water/FFT Ocean"
                 float _UseCloudShadow, _RainRippleStrength;
                 float4 _SubsurfaceFoamColor, _FoamWindDirection;
                 float _FoamCapThreshold, _SunAtmosphereGlow;
+                float _SparkleStrength, _SparkleRoughness;
             CBUFFER_END
 
             // ==================== 语义化渲染常量（按来源与可调性分类） ====================
@@ -368,7 +371,7 @@ Shader "Water/FFT Ocean"
                 float contactThreshold = saturate(1.0 - contactBase);
                 float erodedContact = smoothstep(contactThreshold - softness, contactThreshold + softness, foamPattern)
                     * saturate(contactBase * 2.0);
-                float innerRing = smoothstep(0.65, 0.98, contactBase);
+                float innerRing = smoothstep(0.52, 0.96, contactBase);
                 float shapedContact = lerp(contactBase,
                     saturate(max(erodedContact, innerRing * (0.45 + 0.55 * foamPattern))), _FoamDetailStrength);
             #else
@@ -376,7 +379,7 @@ Shader "Water/FFT Ocean"
             #endif
                 // 用波浪白沫与坡度细节扰动接触泡沫边缘，避免形成呆板的等宽白边
                 float foamDetail = saturate(surface.foam * 2.0 + length(surface.slope));
-                return shapedContact * _ContactFoam * lerp(0.25, 1.0, foamDetail);
+                return shapedContact * _ContactFoam * lerp(0.45, 1.0, foamDetail);
             }
 
             // 计算水体次表面散射颜色：包含逆光薄波峰透光、俯视深水体散射、迎光散射与环境球谐补光。
@@ -453,9 +456,9 @@ Shader "Water/FFT Ocean"
             // 综合计算单像素的受光水体颜色与白沫合成：
             // 能量守恒组合 (1 - F) * 水下颜色 + F * 环境反射 + 太阳 Beckmann/Smith 高光，最后叠受光泡沫。
             float3 EvaluateLitWater(Varyings input, float2 screenUV, float3 normal, float3 view, float foam,
-                float contactFoam,
+                float contactFoam, float distanceWS,
             #if defined(_OCEAN_REFRACTION)
-                float3 refractedColor, half3 transmittance,
+                float3 refractedColor, half3 transmittance, float shallowCaustic,
             #endif
                 float slopeVariance, Light sun, OceanAtmosphere atmosphere)
             {
@@ -479,14 +482,26 @@ Shader "Water/FFT Ocean"
                 // 水体内部散射
                 float3 scatter = EvaluateScatter(input, normal, view, sun, nv, nl, directVisibility, atmosphere);
 
-                // 太阳微表面直接镜面高光（Cook-Torrance 框架：F * D_Beckmann * G_Smith / (4 * nv)）
+                // 太阳微表面直接镜面高光（Cook-Torrance 双瓣：宽瓣 LEAN 连续光路 + 锐利钻石闪点瓣）
                 float3 halfVector = SafeNormalize(sun.direction + view);
                 float nh = saturate(dot(normal, halfVector));
-                float masking = rcp(1.0 + SmithLambda(nv, roughness) + SmithLambda(nl, roughness));
+                float broadMasking = rcp(1.0 + SmithLambda(nv, roughness) + SmithLambda(nl, roughness));
                 float sunFresnel = WaterFresnel(dot(halfVector, view), fresnelExponent, grazingScale);
-                float specular = sunFresnel * Beckmann(nh, roughness) * masking;
-                specular = min(kMaxSunSpecular, specular / max(4.0 * nv, 0.08));
-                specular *= smoothstep(0.0, kSunGrazingFade, nl) * _SunSpecular;
+                float broadSpec = sunFresnel * Beckmann(nh, roughness) * broadMasking;
+                broadSpec = min(kMaxSunSpecular, broadSpec / max(4.0 * nv, 0.08));
+
+                // 第二锐利高光瓣：近中景高能钻石闪点，接入 LEAN 方差与距离阻尼防止远海爆闪
+                float sparkleBase = clamp(_SparkleRoughness + foam * _FoamRoughness * 0.5, 0.015, 0.5);
+                float sparkleRoughness = sqrt(clamp(sparkleBase * sparkleBase
+                    + slopeVariance * _VarianceRoughnessStrength * 0.65, 0.000225, 1.0));
+                float sparkleMasking = rcp(1.0 + SmithLambda(nv, sparkleRoughness) + SmithLambda(nl, sparkleRoughness));
+                float sparkleSpec = sunFresnel * Beckmann(nh, sparkleRoughness) * sparkleMasking;
+                sparkleSpec = min(kMaxSunSpecular * 1.75, sparkleSpec / max(4.0 * nv, 0.08));
+                float sparkleFade = exp(-distanceWS / 180.0);
+
+                float grazingFade = smoothstep(0.0, kSunGrazingFade, nl);
+                float specular = (broadSpec * 0.62 + sparkleSpec * (_SparkleStrength * 0.42 * sparkleFade))
+                    * grazingFade * _SunSpecular;
 
                 float3 directSpecular = sun.color * specular * directVisibility;
             #if defined(_DEBUG_MODE_SCATTERSPLIT)
@@ -498,7 +513,8 @@ Shader "Water/FFT Ocean"
                     roughnessRoot, atmosphere, sun);
 
             #if defined(_OCEAN_REFRACTION)
-                float3 underwater = refractedColor * transmittance + scatter * (1.0 - transmittance);
+                float3 litRefracted = refractedColor * (1.0 + sun.color * (shallowCaustic * nl * directVisibility * 0.25));
+                float3 underwater = litRefracted * transmittance + scatter * (1.0 - transmittance);
             #else
                 float3 underwater = scatter;
             #endif
@@ -565,6 +581,8 @@ Shader "Water/FFT Ocean"
 
                 float normalizedDepth = safeDepth / max(0.2, _RefractionDepthScale);
                 half3 transmittance = exp(-normalizedDepth * (_RefractionAbsorption.rgb * 4.0 + 0.5)) * validMask;
+                float shallowCaustic = saturate(1.0 - normalizedDepth) * validMask
+                    * pow(saturate(1.0 - length(surface.slope) * 0.85), 3.0);
                 float3 refractedColor = SampleSceneColor(safeUV);
             #endif
                 float contactContribution = EvaluateContactFoam(sceneDepth, depthGap,
@@ -599,9 +617,9 @@ Shader "Water/FFT Ocean"
                 Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
-                float3 water = EvaluateLitWater(input, screenUV, normal, view, finalFoam, contactContribution,
+                float3 water = EvaluateLitWater(input, screenUV, normal, view, finalFoam, contactContribution, distanceWS,
             #if defined(_OCEAN_REFRACTION)
-                    refractedColor, transmittance,
+                    refractedColor, transmittance, shallowCaustic,
             #endif
                     surface.slopeVariance, sun, atmosphere);
             #if defined(_DEBUG_MODE_SCATTERSPLIT) || defined(_DEBUG_MODE_SPECULAR)
