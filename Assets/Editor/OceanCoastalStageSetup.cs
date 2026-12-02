@@ -73,9 +73,9 @@ namespace Water.Editor
                 CreateReef(reef, rock, large, medium, spire);
 
                 Transform headland = CreateNode("LighthouseHeadland", root, new Vector3(18f, 0f, 102f));
-                CreateProxy("SeaStack", headland, new Vector3(0f, 0.15f, 0f), large, rock, 24f,
-                    new Vector3(3.5f, 4.3f, 3.1f));
-                Vector3 towerBase = new Vector3(0f, 5.35f, 0f);
+                CreateProxy("SeaStack", headland, new Vector3(0f, -1.15f, 0f), large, rock, 24f,
+                    new Vector3(4.1f, 5.2f, 3.7f));
+                Vector3 towerBase = new Vector3(0f, 5.15f, 0f);
                 CreateProxy("LighthouseBody", headland, towerBase, tower, stone);
                 CreateProxy("LighthouseLantern", headland, towerBase, lantern, lamp);
 
@@ -119,21 +119,21 @@ namespace Water.Editor
 
         private static void CreateReef(Transform root, Material rock, Mesh large, Mesh medium, Mesh spire)
         {
-            CreateProxy("Reef01", root, new Vector3(2.5f, 0.45f, 0.5f), large, rock, 23f,
+            CreateProxy("Reef01", root, new Vector3(2.5f, 0.34f, 0.5f), large, rock, 23f,
                 new Vector3(1.45f, 1.55f, 1.35f));
             CreateProxy("Reef02", root, new Vector3(0.5f, 0.24f, 3.6f), medium, rock, -41f,
                 new Vector3(1.35f, 1.72f, 1.35f));
-            CreateProxy("Reef03", root, new Vector3(-0.2f, 0.20f, -1.5f), medium, rock, 78f,
+            CreateProxy("Reef03", root, new Vector3(-0.2f, 0.06f, -1.5f), medium, rock, 78f,
                 new Vector3(1.15f, 1.45f, 1.15f));
             CreateProxy("Reef04", root, new Vector3(5.6f, 0.62f, -2.5f), spire, rock, 14f,
                 new Vector3(1.45f, 1.35f, 1.45f));
             CreateProxy("Reef05", root, new Vector3(4.1f, 0.08f, 4.6f), large, rock, -24f,
                 new Vector3(0.63f, 0.94f, 0.68f));
-            CreateProxy("Reef06", root, new Vector3(-4.8f, -1.03f, 0.1f), large, rock, 58f,
+            CreateProxy("Reef06", root, new Vector3(-4.8f, -1.68f, 0.1f), large, rock, 58f,
                 new Vector3(0.8f, 0.46f, 0.84f));
-            CreateProxy("Reef07", root, new Vector3(-8.4f, -1.46f, 5f), medium, rock, 112f,
+            CreateProxy("Reef07", root, new Vector3(-8.4f, -1.62f, 5f), medium, rock, 112f,
                 new Vector3(1.05f, 0.75f, 1.23f));
-            CreateProxy("Reef08", root, new Vector3(-3.6f, -0.98f, 7.3f), spire, rock, -63f,
+            CreateProxy("Reef08", root, new Vector3(-3.6f, -1.64f, 7.3f), spire, rock, -63f,
                 new Vector3(0.96f, 0.39f, 0.93f));
         }
 

@@ -171,15 +171,15 @@ namespace Water.Ocean
                     preset.fogDistance = 520f;
                     break;
                 case BuiltInOceanProfile.NordicStorm:
-                    preset.primaryWind.windSpeed = 22.0f;
+                    preset.primaryWind.windSpeed = 18.0f;
                     preset.primaryWind.fetch = 140000f;
-                    preset.primaryWind.swell = 0.32f;
-                    preset.bandWeights = new Vector4(1.28f, 1.18f, 1.05f, 0.95f);
-                    preset.foamOpacity = 0.74f;
-                    preset.ApplyBandFoam(new Vector4(0.58f, 0.60f, 0.62f, 0.62f),
-                        new Vector4(0.16f, 0.12f, 0.06f, 0.035f), 0.065f);
-                    preset.normalStrength = 1.50f;
-                    preset.capillaryNormalStrength = 0.18f;
+                    preset.primaryWind.swell = 0.36f;
+                    preset.bandWeights = new Vector4(1.06f, 0.98f, 0.90f, 0.84f);
+                    preset.foamOpacity = 0.44f;
+                    preset.ApplyBandFoam(new Vector4(0.42f, 0.46f, 0.52f, 0.54f),
+                        new Vector4(0.08f, 0.065f, 0.04f, 0.025f), 0.09f);
+                    preset.normalStrength = 1.42f;
+                    preset.capillaryNormalStrength = 0.20f;
                     preset.troughAOStrength = 0.58f;
                     preset.rainRippleStrength = 0.55f;
                     preset.fogDistance = 240f;

@@ -58,6 +58,12 @@ namespace Water.Ocean
         [SerializeField] private AtmosphereProfileSettings nordicStorm =
             CreateBuiltInProfile(BuiltInOceanProfile.NordicStorm);
 
+        [SerializeField] private OceanAtmosphereVfxController atmosphereVfx;
+        [SerializeField] private OceanBuoyBeaconController buoyBeacon;
+
+        public BuiltInOceanProfile ActiveProfile => activeProfile;
+        public event Action<BuiltInOceanProfile> ProfileApplied;
+
         private static readonly int AtmosphereWeightId = Shader.PropertyToID("_OceanGlobalAtmosphereWeight");
         private static readonly int HorizonColorId = Shader.PropertyToID("_OceanGlobalHorizonColor");
         private static readonly int ZenithColorId = Shader.PropertyToID("_OceanGlobalZenithColor");
@@ -182,17 +188,24 @@ namespace Water.Ocean
                 RenderSettings.ambientEquatorColor = settings.ambientEquatorColor;
                 RenderSettings.ambientGroundColor = settings.ambientGroundColor;
                 RenderSettings.ambientIntensity = Mathf.Max(0f, settings.ambientScale);
+                RenderSettings.reflectionIntensity = Mathf.Clamp01(settings.ambientScale);
             }
 
             OceanSpectrumPreset preset = GetSpectrumPreset(profile);
-            if (preset == null || oceanSurface == null || (playing && !Application.IsPlaying(oceanSurface)))
-                return;
+            if (preset != null && oceanSurface != null && (!playing || Application.IsPlaying(oceanSurface)))
+            {
+                Material oceanMaterial = null;
+                if (applyOceanMaterial && oceanSurface.TryGetComponent(out MeshRenderer renderer))
+                    oceanMaterial = GetOceanMaterial(renderer, playing);
 
-            Material oceanMaterial = null;
-            if (applyOceanMaterial && oceanSurface.TryGetComponent(out MeshRenderer renderer))
-                oceanMaterial = GetOceanMaterial(renderer, playing);
+                preset.ApplyToSurface(oceanSurface, oceanMaterial, applyBandGenerators);
+            }
 
-            preset.ApplyToSurface(oceanSurface, oceanMaterial, applyBandGenerators);
+            if (atmosphereVfx != null)
+                atmosphereVfx.ApplyProfile(profile);
+            if (buoyBeacon != null)
+                buoyBeacon.ApplyProfile(profile);
+            ProfileApplied?.Invoke(profile);
         }
 
         public void ResetProfilesToBuiltInDefaults()

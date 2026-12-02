@@ -12,15 +12,15 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 632d8920cf0cbba4eae80b3c63ec90d8, type: 3}
   m_Name: NordicStorm
   m_EditorClassIdentifier: 
-  bandWeights: {x: 1.28, y: 1.18, z: 1.05, w: 0.95}
+  bandWeights: {x: 1.06, y: 0.98, z: 0.9, w: 0.84}
   useWindSpectrum: 1
   primaryWind:
     scale: 1
-    windSpeed: 22
+    windSpeed: 18
     fetch: 140000
     directionDegrees: -108
     spreadBlend: 1
-    swell: 0.32
+    swell: 0.36
     gamma: 3.3
     shortWavesFade: 0.2
   secondaryWind:
@@ -36,31 +36,31 @@ MonoBehaviour:
   bands:
   - lengthScale: 256
     waveSharpness: {x: 1.12, y: 1.12}
-    foamBias: 0.58
+    foamBias: 0.42
     foamPower: 2
-    foamAdd: 0.16
-    foamDecayRate: 0.065
+    foamAdd: 0.08
+    foamDecayRate: 0.09
   - lengthScale: 91
     waveSharpness: {x: 1.05, y: 1.05}
-    foamBias: 0.6
+    foamBias: 0.46
     foamPower: 2
-    foamAdd: 0.12
-    foamDecayRate: 0.065
+    foamAdd: 0.065
+    foamDecayRate: 0.09
   - lengthScale: 23
     waveSharpness: {x: 0.8, y: 0.8}
-    foamBias: 0.62
+    foamBias: 0.52
     foamPower: 2
-    foamAdd: 0.06
-    foamDecayRate: 0.065
+    foamAdd: 0.04
+    foamDecayRate: 0.09
   - lengthScale: 5.3
     waveSharpness: {x: 0.63, y: 0.63}
-    foamBias: 0.62
+    foamBias: 0.54
     foamPower: 2
-    foamAdd: 0.035
-    foamDecayRate: 0.065
-  foamOpacity: 0.74
-  normalStrength: 1.5
+    foamAdd: 0.025
+    foamDecayRate: 0.09
+  foamOpacity: 0.44
+  normalStrength: 1.42
   rainRippleStrength: 0.55
   fogDistance: 240
-  capillaryNormalStrength: 0.18
+  capillaryNormalStrength: 0.2
   troughAOStrength: 0.58

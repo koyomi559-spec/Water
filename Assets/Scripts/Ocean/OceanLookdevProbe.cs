@@ -41,6 +41,24 @@ namespace Water.Ocean
             }
 
             surface.RefreshSurfaceNow(cameraOverride);
+
+            var scene = surface.gameObject.scene;
+            foreach (var buoyancy in Object.FindObjectsOfType<OceanBuoyancy>())
+            {
+                if (buoyancy.gameObject.scene == scene && buoyancy.isActiveAndEnabled)
+                    buoyancy.EvaluateAtTime(targetTimeSeconds, snapImmediately: true);
+            }
+            foreach (var beacon in Object.FindObjectsOfType<OceanBuoyBeaconController>())
+            {
+                if (beacon.gameObject.scene == scene && beacon.isActiveAndEnabled)
+                    beacon.EvaluatePulseAtTime(targetTimeSeconds);
+            }
+            foreach (var vfx in Object.FindObjectsOfType<OceanAtmosphereVfxController>())
+            {
+                if (vfx.gameObject.scene == scene && vfx.isActiveAndEnabled)
+                    vfx.SimulateDeterministic(targetTimeSeconds);
+            }
+
             return ready;
         }
 

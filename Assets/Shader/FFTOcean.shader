@@ -563,7 +563,8 @@ Shader "Water/FFT Ocean"
                 half3 sky = SampleAtmosphereSkyWithSunAndClouds(positionWS, reflected, atmosphere,
                     sun.direction, sun.color, (half)_SunAtmosphereGlow,
                     saturate(1.0h - (half)roughnessRoot * 0.65h), cloudTrans);
-                half3 probe = GlossyEnvironmentReflection(reflected, positionWS, roughnessRoot, 1.0h, screenUV);
+                half probeGate = smoothstep(0.0h, 0.20h, atmosphere.ambientScale);
+                half3 probe = GlossyEnvironmentReflection(reflected, positionWS, roughnessRoot, 1.0h, screenUV) * probeGate;
                 half3 reflection = lerp(sky, probe, saturate((half)_SkyProbeBlend));
             #if defined(_OCEAN_PLANAR_REFLECTION)
                 half4 planar = SamplePlanarReflection(normal, view, screenUV, roughness);
@@ -763,7 +764,8 @@ Shader "Water/FFT Ocean"
                     roughness, roughnessRoot, atmosphere, sun) * troughAO;
 
             #if defined(_OCEAN_REFRACTION)
-                float3 litRefracted = refractedColor * (1.0 + causticsRGB * 1.45) + causticsRGB * 0.08;
+                float3 litRefracted = refractedColor * (1.0 + causticsRGB * 1.45)
+                    + causticsRGB * (0.03 * saturate(Luminance(refractedColor) * 5.0));
                 float3 underwater = litRefracted * transmittance + scatter * (1.0 - transmittance);
             #else
                 float3 underwater = scatter;
@@ -779,7 +781,7 @@ Shader "Water/FFT Ocean"
                     subsurfaceFoamMask * 0.60);
                 // Layer 2：表层厚白帽 + 航标接触浪花环（仅高泡沫核心区与接触区）
                 float capThreshold = clamp(_FoamCapThreshold, 0.1, 0.92);
-                float waveCap = smoothstep(capThreshold - 0.18, min(0.98, capThreshold + 0.32), foam);
+                float waveCap = smoothstep(capThreshold - 0.12, min(0.98, capThreshold + 0.36), foam) * 0.88;
                 float contactCap = smoothstep(0.18, 0.68, contactFoam);
                 float whitecapMask = saturate(max(waveCap, contactCap));
                 float foamNl = saturate(dot(normalize(lerp(normal, float3(0.0, 1.0, 0.0), 0.3)), sun.direction));
@@ -807,11 +809,11 @@ Shader "Water/FFT Ocean"
                 // 静止世界坐标使网纹随波形稳定，两类泡沫共用一个双尺度图样。
                 float foamPattern = SampleFoamDetailPattern(input.restPosition);
                 float softness = max(0.02, _FoamEdgeSoftness);
-                float waveThreshold = saturate(1.0 - surface.foam);
+                float waveThreshold = lerp(0.22, 1.0, saturate(1.0 - surface.foam));
                 float erodedWave = smoothstep(waveThreshold - softness, waveThreshold + softness, foamPattern)
-                    * saturate(surface.foam * 2.2);
+                    * saturate(surface.foam * 2.0);
                 // 随距离平滑减弱细节纹理阈值腐蚀，避免中远景 Mipmap 均值化吞掉远浪白沫
-                float foamErosionStrength = _FoamDetailStrength * exp(-distanceWS / 95.0);
+                float foamErosionStrength = _FoamDetailStrength * exp(-distanceWS / 220.0);
                 surface.foam = lerp(surface.foam, erodedWave, foamErosionStrength);
             #endif
                 // 接触泡沫、浅水折射与深度视图共用未扰动的不透明深度。
@@ -847,8 +849,19 @@ Shader "Water/FFT Ocean"
                     + float3(0.0, 1e-4, 0.0));
                 float floorUpMask = smoothstep(0.15, 0.55, abs(floorNormalApprox.y));
 
+                float2 depthStep = rcp(_ScreenParams.xy) * 1.5;
+                float farCutoff = 0.999 * _ProjectionParams.z;
+                float dL = LinearEyeDepth(SampleSceneDepth(saturate(safeUV - float2(depthStep.x, 0.0))), _ZBufferParams);
+                float dR = LinearEyeDepth(SampleSceneDepth(saturate(safeUV + float2(depthStep.x, 0.0))), _ZBufferParams);
+                float dD = LinearEyeDepth(SampleSceneDepth(saturate(safeUV - float2(0.0, depthStep.y))), _ZBufferParams);
+                float dU = LinearEyeDepth(SampleSceneDepth(saturate(safeUV + float2(0.0, depthStep.y))), _ZBufferParams);
+                float skyNeighbors = (dL < farCutoff ? 0.0 : 1.0) + (dR < farCutoff ? 0.0 : 1.0)
+                    + (dD < farCutoff ? 0.0 : 1.0) + (dU < farCutoff ? 0.0 : 1.0);
+                float skyBorderMask = saturate(1.0 - skyNeighbors);
+
                 float normalizedDepth = safeDepth / max(0.2, _RefractionDepthScale);
-                half3 transmittance = exp(-normalizedDepth * (_RefractionAbsorption.rgb * 4.0 + 0.5)) * validMask;
+                half3 transmittance = exp(-normalizedDepth * (_RefractionAbsorption.rgb * 4.0 + 0.5))
+                    * (validMask * skyBorderMask);
                 float3 refractedColor = SampleSceneColor(safeUV);
             #endif
                 float contactContribution = EvaluateContactFoam(sceneDepth, depthGap,
@@ -930,7 +943,8 @@ Shader "Water/FFT Ocean"
                 float directVisibility = sun.shadowAttenuation * sun.distanceAttenuation * cloudVisibility;
             #if defined(_OCEAN_REFRACTION)
                 half3 causticsRGB = EvaluateUnderwaterCaustics(floorPosWS, uvFilter, floorUpMask, safeDepth,
-                    validMask, input.positionWS, macroSlope, distanceWS, finalFoam, sun, directVisibility);
+                    validMask, input.positionWS, macroSlope, distanceWS, finalFoam, sun, directVisibility)
+                    * (half)skyBorderMask;
             #endif
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
