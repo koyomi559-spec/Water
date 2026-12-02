@@ -68,6 +68,13 @@ Shader "Water/FFT Ocean"
         _RefractionDepthScale ("Refraction Clarity Depth (m)", Range(0.2, 20)) = 4.5
         _RefractionAbsorption ("Depth Absorption (RGB)", Color) = (0.42, 0.16, 0.08, 1)
 
+        _CausticsStrength ("Caustics Strength", Range(0, 3)) = 1.15
+        _CausticsScale ("Caustics World Scale", Range(0.1, 4)) = 0.65
+        _CausticsSpeed ("Caustics Flow Speed", Range(0, 2)) = 0.42
+        _CausticsChromaticSplit ("Caustics RGB Dispersion", Range(0, 0.15)) = 0.032
+        _CausticsDepthFade ("Caustics Depth Fade (m)", Range(0.5, 16)) = 4.8
+        _CausticsDistance ("Caustics Fade Distance (m)", Float) = 65
+
         _DetailDistance ("Normal Detail Distance", Float) = 280              // 法线细节随距离指数衰减的特征距离（米）
         _FoamDistance ("Foam Distance", Float) = 250                         // 波浪白沫随距离指数衰减的特征距离（米）
         _FogDistance ("Horizon Fog Distance", Float) = 420                   // 远海地平线雾化特征距离（米）
@@ -165,6 +172,9 @@ Shader "Water/FFT Ocean"
             float4 _OceanCloudShadowParams;
             #endif
 
+            float4 _OceanShoreDampZone;   // xy = center XZ, z = inner radius, w = outer radius
+            float4 _OceanShoreDampParams; // x = min wave scale, y = foam scale, z = active
+
             // 材质常量缓冲区（SRP Batcher 布局）
             CBUFFER_START(UnityPerMaterial)
                 float4 _ScatterColor, _CrestColor, _FoamColor, _HorizonColor, _ZenithColor;
@@ -179,6 +189,8 @@ Shader "Water/FFT Ocean"
                 float _UseFoamDetail, _FoamDetailTiling, _FoamDetailStrength, _FoamEdgeSoftness, _FoamFlowSpeed;
                 float4 _RefractionAbsorption;
                 float _UseRefraction, _RefractionStrength, _RefractionDepthScale;
+                float _CausticsStrength, _CausticsScale, _CausticsSpeed;
+                float _CausticsChromaticSplit, _CausticsDepthFade, _CausticsDistance;
                 float _ScatterShadowFloor, _SkyProbeBlend;
                 float _FoamShadowFloor, _FoamAmbientTint, _FoamSunDesaturation;
                 float _UsePlanarReflection, _PlanarReflectionBlend, _PlanarReflectionDistortion;
@@ -233,6 +245,19 @@ Shader "Water/FFT Ocean"
                 return xz * _BandTiling[band] + _BandTexelOffset[band];
             }
 
+            float EvaluateShoreDampFactor(float2 worldXZ)
+            {
+                float shoreMask = 1.0;
+                UNITY_BRANCH
+                if (_OceanShoreDampParams.z > 0.5)
+                {
+                    float inner = _OceanShoreDampZone.z;
+                    float outer = max(inner + 1.0, _OceanShoreDampZone.w);
+                    shoreMask = smoothstep(inner, outer, distance(worldXZ, _OceanShoreDampZone.xy));
+                }
+                return shoreMask;
+            }
+
             // 顶点着色器：将径向网格平移至相机下方，按局部顶点间距选取 Mip 采样四层位移并推动海面顶点。
             Varyings Vert(Attributes input)
             {
@@ -259,11 +284,15 @@ Shader "Water/FFT Ocean"
                 float displacementFade = 1.0 - smoothstep(fadeRange.x, fadeRange.y, length(input.positionOS.xz));
                 float3 offset = d0 * _BandWeight.x + d1 * _BandWeight.y + d2 * _BandWeight.z + d3 * _BandWeight.w;
 
-                output.positionWS = rest + offset * displacementFade;
+                float shoreFactor = EvaluateShoreDampFactor(rest.xz);
+                float waveScale = lerp(_OceanShoreDampParams.z > 0.5 ? saturate(_OceanShoreDampParams.x) : 1.0,
+                    1.0, shoreFactor);
+                float displacementScale = displacementFade * waveScale;
+                output.positionWS = rest + offset * displacementScale;
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.viewDepth = -TransformWorldToView(output.positionWS).z;
                 output.ambientSH = SampleSH(half3(0, 1, 0));
-                output.waveHeight = (d0.y * _BandWeight.x + d1.y * _BandWeight.y) * displacementFade;
+                output.waveHeight = (d0.y * _BandWeight.x + d1.y * _BandWeight.y) * displacementScale;
                 return output;
             }
 
@@ -586,21 +615,105 @@ Shader "Water/FFT Ocean"
                     + slopeVariance * _VarianceRoughnessStrength, 0.0016, 1.0);
             }
 
+
+            #if defined(_OCEAN_REFRACTION)
+            float2 HashCausticsCell(float2 cell)
+            {
+                float3 hash = frac(cell.xyx * float3(0.1031, 0.1030, 0.0973));
+                hash += dot(hash, hash.yzx + 33.33);
+                return frac((hash.xx + hash.yz) * hash.zy);
+            }
+
+            float EvaluateCausticsRidge(float2 uv, float filterWidth)
+            {
+                float2 cell = floor(uv);
+                float2 local = frac(uv);
+                float nearest = 8.0;
+                float secondNearest = 8.0;
+                [unroll]
+                for (int y = -1; y <= 1; ++y)
+                {
+                    [unroll]
+                    for (int x = -1; x <= 1; ++x)
+                    {
+                        float2 offset = float2(x, y);
+                        float2 seed = lerp(0.2, 0.8, HashCausticsCell(cell + offset));
+                        float2 delta = offset + seed - local;
+                        float distSq = dot(delta, delta);
+                        secondNearest = min(secondNearest, max(nearest, distSq));
+                        nearest = min(nearest, distSq);
+                    }
+                }
+
+                // F2 - F1 is zero where neighboring cells meet.
+                float edge = sqrt(secondNearest) - sqrt(nearest);
+                float edgeWidth = clamp(filterWidth * 0.75, 0.0, 0.32);
+                float ridge = 1.0 - smoothstep(0.015, 0.15 + edgeWidth, edge);
+                return ridge * rcp(1.0 + filterWidth * filterWidth * 3.5);
+            }
+
+            half3 EvaluateUnderwaterCaustics(float3 floorPosWS, float uvFilter, float floorUpMask, float safeDepth,
+                float validMask, float3 waterPosWS, float2 macroSlope, float distanceWS, float foam,
+                Light sun, float directVisibility)
+            {
+                half3 caustics = half3(0.0, 0.0, 0.0);
+                UNITY_BRANCH
+                if (validMask > 0.5 && _CausticsStrength > 0.0001 && safeDepth > 0.002
+                    && distanceWS < _CausticsDistance * 4.5)
+                {
+                    float verticalDepth = max(0.0, waterPosWS.y - floorPosWS.y);
+                    float shallowEntry = smoothstep(0.02, 0.25, safeDepth);
+                    float belowSurfaceMask = smoothstep(0.04, -0.12, floorPosWS.y - waterPosWS.y);
+                    // A positive eye-depth gap can still hit the dry part of an object along the refracted ray.
+                    belowSurfaceMask *= smoothstep(0.0, 0.04, verticalDepth);
+                    float depthAtten = exp(-safeDepth / max(0.35, _CausticsDepthFade));
+                    float distFade = exp(-distanceWS / max(5.0, _CausticsDistance));
+                    float foamBlock = 1.0 - saturate(foam * 1.35);
+                    float sunUp = smoothstep(0.02, 0.18, sun.direction.y);
+                    float strength = directVisibility * sunUp * shallowEntry * belowSurfaceMask
+                        * depthAtten * distFade * foamBlock * _CausticsStrength * lerp(0.25, 1.0, floorUpMask);
+
+                    UNITY_BRANCH
+                    if (strength > 0.0)
+                    {
+                        float2 projXZ = floorPosWS.xz
+                            - sun.direction.xz * (verticalDepth / max(0.22, sun.direction.y))
+                            + macroSlope * (0.28 * saturate(verticalDepth * 0.5));
+                        float2 drift = float2(0.81, 0.59) * (_Time.y * _CausticsSpeed);
+                        float2 uv = projXZ * _CausticsScale;
+                        float2 primaryUV = uv + drift;
+                        float2 sunXZ = sun.direction.xz;
+                        float2 split = sunXZ * rsqrt(max(dot(sunXZ, sunXZ), 1e-4))
+                            * _CausticsChromaticSplit;
+                        split *= rcp(1.0 + uvFilter * 4.0);
+
+                        // Rotate the secondary layer by 37 degrees and drift against the primary.
+                        const float2 rotation = float2(0.798636, 0.601815);
+                        float2 secondaryUV = float2(dot(uv, float2(rotation.x, -rotation.y)),
+                            dot(uv, rotation.yx)) * 1.37 - drift * 0.63 + float2(19.2, 7.4);
+                        float interference = EvaluateCausticsRidge(secondaryUV, uvFilter * 1.37);
+                        float3 spectrum = float3(EvaluateCausticsRidge(primaryUV - split, uvFilter),
+                            EvaluateCausticsRidge(primaryUV, uvFilter), EvaluateCausticsRidge(primaryUV + split, uvFilter));
+                        spectrum = spectrum * lerp(0.55, 1.0, interference) + 0.23 * interference;
+                        caustics = (half3)(spectrum * sun.color * strength);
+                    }
+                }
+
+                return caustics;
+            }
+            #endif
+
             // 综合计算单像素的受光水体颜色与白沫合成：
             // 能量守恒组合 (1 - F) * 水下颜色 + F * 环境反射 + 太阳 Beckmann/Smith 高光，最后叠受光泡沫。
             float3 EvaluateLitWater(Varyings input, float2 screenUV, float3 normal, float3 view, float foam,
                 float contactFoam, float distanceWS,
             #if defined(_OCEAN_REFRACTION)
-                float3 refractedColor, half3 transmittance, float shallowCaustic,
+                float3 refractedColor, half3 transmittance, half3 causticsRGB,
             #endif
-                float slopeVariance, Light sun, OceanAtmosphere atmosphere)
+                float slopeVariance, Light sun, half cloudVisibility, float directVisibility, OceanAtmosphere atmosphere)
             {
                 float nv = max(saturate(dot(normal, view)), 0.001);
                 float nl = saturate(dot(normal, sun.direction));
-                float visibility = sun.shadowAttenuation * sun.distanceAttenuation;
-                half cloudVisibility = SampleCloudTransmittance(input.positionWS, sun.direction);
-                float directVisibility = visibility * cloudVisibility;
-
                 float roughnessSq = EvaluateRoughnessSquared(foam, slopeVariance);
                 float roughness = sqrt(roughnessSq);
                 float roughnessRoot = sqrt(roughness);
@@ -650,7 +763,7 @@ Shader "Water/FFT Ocean"
                     roughness, roughnessRoot, atmosphere, sun) * troughAO;
 
             #if defined(_OCEAN_REFRACTION)
-                float3 litRefracted = refractedColor * (1.0 + sun.color * (shallowCaustic * nl * directVisibility * 0.25));
+                float3 litRefracted = refractedColor * (1.0 + causticsRGB * 1.45) + causticsRGB * 0.08;
                 float3 underwater = litRefracted * transmittance + scatter * (1.0 - transmittance);
             #else
                 float3 underwater = scatter;
@@ -687,6 +800,9 @@ Shader "Water/FFT Ocean"
                 // 归一化屏幕 UV（用于读取深度图和反射探针屏幕空间数据）
                 float2 screenUV = GetNormalizedScreenSpaceUV(input.positionCS);
                 OceanSample surface = SampleOceanSurface(input.restPosition, distanceWS);
+                float shoreFactor = EvaluateShoreDampFactor(input.restPosition);
+                float shoreFoamScale = lerp(_OceanShoreDampParams.z > 0.5 ? saturate(_OceanShoreDampParams.y) : 1.0,
+                    1.0, shoreFactor);
             #if defined(_OCEAN_FOAM_DETAIL)
                 // 静止世界坐标使网纹随波形稳定，两类泡沫共用一个双尺度图样。
                 float foamPattern = SampleFoamDetailPattern(input.restPosition);
@@ -699,7 +815,8 @@ Shader "Water/FFT Ocean"
                 surface.foam = lerp(surface.foam, erodedWave, foamErosionStrength);
             #endif
                 // 接触泡沫、浅水折射与深度视图共用未扰动的不透明深度。
-                float sceneDepth = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
+                float rawSceneDeviceDepth = SampleSceneDepth(screenUV);
+                float sceneDepth = LinearEyeDepth(rawSceneDeviceDepth, _ZBufferParams);
                 float depthGap = sceneDepth - input.viewDepth;
             #if defined(_OCEAN_REFRACTION) || defined(_DEBUG_MODE_REFRACTIONDEPTH)
                 bool rawValidDepth = (depthGap > 0.002) && (sceneDepth < 0.999 * _ProjectionParams.z);
@@ -708,18 +825,30 @@ Shader "Water/FFT Ocean"
                 float rawWaterDepth = rawValidDepth ? depthGap : 0.0;
                 float2 refractOffset = surface.slope * (_RefractionStrength * saturate(rawWaterDepth / 1.5));
                 float2 refractedUV = saturate(screenUV + refractOffset);
-                float refractedSceneDepth = LinearEyeDepth(SampleSceneDepth(refractedUV), _ZBufferParams);
+                float refractedDeviceDepth = SampleSceneDepth(refractedUV);
+                float refractedSceneDepth = LinearEyeDepth(refractedDeviceDepth, _ZBufferParams);
                 float refractedGap = refractedSceneDepth - input.viewDepth;
                 bool validRefract = (refractedGap > 0.002) && (refractedSceneDepth < 0.999 * _ProjectionParams.z);
                 // 扰动命中水面前方或远裁剪面时，回退到未扰动的 UV 和水深。
                 float2 safeUV = validRefract ? refractedUV : screenUV;
+                float safeDeviceDepth = validRefract ? refractedDeviceDepth : rawSceneDeviceDepth;
                 float safeDepth = validRefract ? refractedGap : rawWaterDepth;
                 float validMask = (validRefract || rawValidDepth) ? 1.0 : 0.0;
 
+                // Reconstruct and differentiate in uniform control flow before caustics and debug branches.
+                float clipDepth = safeDeviceDepth;
+            #if !UNITY_REVERSED_Z
+                clipDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, clipDepth);
+            #endif
+                float3 floorPosWS = ComputeWorldSpacePosition(safeUV, clipDepth, UNITY_MATRIX_I_VP);
+                float2 floorFootprint = fwidth(floorPosWS.xz) * _CausticsScale;
+                float uvFilter = max(floorFootprint.x, floorFootprint.y);
+                float3 floorNormalApprox = SafeNormalize(cross(ddy(floorPosWS), ddx(floorPosWS))
+                    + float3(0.0, 1e-4, 0.0));
+                float floorUpMask = smoothstep(0.15, 0.55, abs(floorNormalApprox.y));
+
                 float normalizedDepth = safeDepth / max(0.2, _RefractionDepthScale);
                 half3 transmittance = exp(-normalizedDepth * (_RefractionAbsorption.rgb * 4.0 + 0.5)) * validMask;
-                float shallowCaustic = saturate(1.0 - normalizedDepth) * validMask
-                    * pow(saturate(1.0 - length(surface.slope) * 0.85), 3.0);
                 float3 refractedColor = SampleSceneColor(safeUV);
             #endif
                 float contactContribution = EvaluateContactFoam(sceneDepth, depthGap,
@@ -727,7 +856,10 @@ Shader "Water/FFT Ocean"
                     foamPattern, softness,
             #endif
                     surface);
+                // Contact keeps its original breakup. Only the wave foam is damped.
+                surface.foam *= shoreFoamScale;
                 float finalFoam = saturate(surface.foam + contactContribution);
+                float2 macroSlope = surface.slope;
                 float capVariance;
                 float2 capSlope = EvaluateCapillarySlope(input.restPosition, distanceWS, surface.slopeVariance, capVariance);
                 surface.slope += capSlope;
@@ -744,6 +876,20 @@ Shader "Water/FFT Ocean"
             #elif defined(_DEBUG_MODE_FOAMMASK)
                 return half4(surface.foam, contactContribution, finalFoam, 1.0);
             #elif defined(_DEBUG_MODE_REFRACTIONDEPTH)
+                UNITY_BRANCH
+                if (_DebugSubMode >= 0.5 && _DebugSubMode < 1.5)
+                {
+                #if defined(_OCEAN_REFRACTION)
+                    Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
+                    half cloudVisibility = SampleCloudTransmittance(input.positionWS, sun.direction);
+                    float directVisibility = sun.shadowAttenuation * sun.distanceAttenuation * cloudVisibility;
+                    half3 causticsRGB = EvaluateUnderwaterCaustics(floorPosWS, uvFilter, floorUpMask, safeDepth,
+                        validMask, input.positionWS, macroSlope, distanceWS, finalFoam, sun, directVisibility);
+                    return half4(causticsRGB, 1.0);
+                #else
+                    return half4(0.0, 0.03, 0.10, 1.0);
+                #endif
+                }
             #if defined(_OCEAN_REFRACTION)
                 return validMask > 0.5 ? half4(saturate(normalizedDepth).xxx, 1.0) : half4(0.0, 0.05, 0.12, 1.0);
             #else
@@ -780,13 +926,19 @@ Shader "Water/FFT Ocean"
                 }
             #endif
                 Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
+                half cloudVisibility = SampleCloudTransmittance(input.positionWS, sun.direction);
+                float directVisibility = sun.shadowAttenuation * sun.distanceAttenuation * cloudVisibility;
+            #if defined(_OCEAN_REFRACTION)
+                half3 causticsRGB = EvaluateUnderwaterCaustics(floorPosWS, uvFilter, floorUpMask, safeDepth,
+                    validMask, input.positionWS, macroSlope, distanceWS, finalFoam, sun, directVisibility);
+            #endif
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
                 float3 water = EvaluateLitWater(input, screenUV, normal, view, finalFoam, contactContribution, distanceWS,
             #if defined(_OCEAN_REFRACTION)
-                    refractedColor, transmittance, shallowCaustic,
+                    refractedColor, transmittance, causticsRGB,
             #endif
-                    surface.slopeVariance, sun, atmosphere);
+                    surface.slopeVariance, sun, cloudVisibility, directVisibility, atmosphere);
             #if defined(_DEBUG_MODE_SCATTERSPLIT) || defined(_DEBUG_MODE_SPECULAR)
                 return half4(water, 1.0);
             #else

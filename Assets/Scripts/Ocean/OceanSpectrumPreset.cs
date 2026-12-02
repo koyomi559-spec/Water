@@ -122,7 +122,9 @@ namespace Water.Ocean
             }
         }
 
-        private void OnValidate()
+        private void OnValidate() => EnsureBandSettings();
+
+        private void EnsureBandSettings()
         {
             if (bands != null && bands.Length == BandCount)
                 return;
@@ -145,7 +147,9 @@ namespace Water.Ocean
                     preset.primaryWind.fetch = 160000f;
                     preset.primaryWind.swell = 0.72f;
                     preset.bandWeights = new Vector4(1.10f, 0.92f, 0.72f, 0.58f);
-                    preset.foamOpacity = 0.62f;
+                    preset.foamOpacity = 0.48f;
+                    preset.ApplyBandFoam(new Vector4(0.56f, 0.58f, 0.60f, 0.60f),
+                        new Vector4(0.14f, 0.10f, 0.05f, 0.03f), 0.06f);
                     preset.normalStrength = 1.28f;
                     preset.capillaryNormalStrength = 0.24f;
                     preset.troughAOStrength = 0.42f;
@@ -158,6 +162,8 @@ namespace Water.Ocean
                     preset.primaryWind.swell = 0.55f;
                     preset.bandWeights = new Vector4(0.65f, 0.70f, 0.68f, 0.62f);
                     preset.foamOpacity = 0.28f;
+                    preset.ApplyBandFoam(new Vector4(0.48f, 0.50f, 0.52f, 0.54f),
+                        new Vector4(0.08f, 0.06f, 0.03f, 0.02f), 0.075f);
                     preset.normalStrength = 1.05f;
                     preset.capillaryNormalStrength = 0.28f;
                     preset.troughAOStrength = 0.22f;
@@ -169,7 +175,9 @@ namespace Water.Ocean
                     preset.primaryWind.fetch = 140000f;
                     preset.primaryWind.swell = 0.32f;
                     preset.bandWeights = new Vector4(1.28f, 1.18f, 1.05f, 0.95f);
-                    preset.foamOpacity = 1.25f;
+                    preset.foamOpacity = 0.74f;
+                    preset.ApplyBandFoam(new Vector4(0.58f, 0.60f, 0.62f, 0.62f),
+                        new Vector4(0.16f, 0.12f, 0.06f, 0.035f), 0.065f);
                     preset.normalStrength = 1.50f;
                     preset.capillaryNormalStrength = 0.18f;
                     preset.troughAOStrength = 0.58f;
@@ -178,6 +186,17 @@ namespace Water.Ocean
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(profile), profile, "Unknown ocean profile.");
+            }
+        }
+
+        private void ApplyBandFoam(Vector4 bias, Vector4 addition, float decayRate)
+        {
+            EnsureBandSettings();
+            for (int i = 0; i < bands.Length; i++)
+            {
+                bands[i].foamBias = bias[i];
+                bands[i].foamAdd = addition[i];
+                bands[i].foamDecayRate = decayRate;
             }
         }
 

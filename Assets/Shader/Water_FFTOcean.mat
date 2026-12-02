@@ -75,6 +75,12 @@ Material:
     - _CapillaryNormalStrength: 0.24
     - _CapillarySpeed: 0.45
     - _CapillaryTiling: 3.2
+    - _CausticsChromaticSplit: 0.032
+    - _CausticsDepthFade: 4.8
+    - _CausticsDistance: 65
+    - _CausticsScale: 0.65
+    - _CausticsSpeed: 0.42
+    - _CausticsStrength: 1.15
     - _ContactFoam: 0.78
     - _ContactWidth: 1.05
     - _CrestScatter: 0.68
@@ -82,13 +88,13 @@ Material:
     - _DebugSubMode: 0
     - _DetailDistance: 360
     - _FoamAmbientTint: 0.45
-    - _FoamCapThreshold: 0.44
+    - _FoamCapThreshold: 0.62
     - _FoamDetailStrength: 0.82
     - _FoamDetailTiling: 0.22
     - _FoamDistance: 300
     - _FoamEdgeSoftness: 0.18
     - _FoamFlowSpeed: 0.03
-    - _FoamOpacity: 0.62
+    - _FoamOpacity: 0.48
     - _FoamRoughness: 0.42
     - _FoamShadowFloor: 0.27
     - _FoamSunDesaturation: 0.35

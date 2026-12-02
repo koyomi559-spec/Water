@@ -1,0 +1,52 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Coastal_LighthouseLantern
+  m_Shader: {fileID: 4800000, guid: 3c262c9bc5a3918459ecfe756fa986d1, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _BaseMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _CloudShadowStrength: 1
+    - _DetailNormalStrength: 0.18
+    - _DetailScale: 2.5
+    - _DetailStrength: 0.32
+    - _FogDistance: 420
+    - _Metallic: 0
+    - _SlopeBlend: 0.7
+    - _Smoothness: 0.68
+    - _SplashHeight: 0
+    - _SunAtmosphereGlow: 1
+    - _WetDarkening: 0.56
+    - _WetSmoothness: 0.68
+    - _WetStreakStrength: 0.12
+    - _WetnessHeight: 0
+    m_Colors:
+    - _BaseColor: {r: 0.7, g: 0.38, b: 0.13, a: 1}
+    - _EmissionColor: {r: 3.6, g: 1.55, b: 0.32, a: 1}
+    - _HorizonColor: {r: 0.39999998, g: 0.54999995, b: 0.62, a: 1}
+    - _SlopeTopColor: {r: 0.81, g: 0.55, b: 0.21, a: 1}
+    - _ZenithColor: {r: 0.06999998, g: 0.22999996, b: 0.39999998, a: 1}
+  m_BuildTextureStacks: []

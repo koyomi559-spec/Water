@@ -38,8 +38,9 @@ namespace Water.Editor
                 "_FoamAmbientTint", "_FoamSunDesaturation", UseFoamDetailProperty,
                 FoamDetailTextureProperty, "_FoamDetailTiling", "_FoamDetailStrength", "_FoamEdgeSoftness",
                 "_FoamFlowSpeed", "_SubsurfaceFoamColor", "_FoamWindDirection", "_FoamCapThreshold" }),
-            ("Shallow Refraction", new[] { UseRefractionProperty, "_RefractionStrength", "_RefractionDepthScale",
-                "_RefractionAbsorption" }),
+            ("Shallow Refraction & Caustics", new[] { UseRefractionProperty, "_RefractionStrength", "_RefractionDepthScale",
+                "_RefractionAbsorption", "_CausticsStrength", "_CausticsScale", "_CausticsSpeed",
+                "_CausticsChromaticSplit", "_CausticsDepthFade", "_CausticsDistance" }),
             ("Distance & Horizon Fog", new[] { "_DetailDistance", "_FoamDistance", "_FogDistance" }),
             ("Future Hooks (Planar / Cloud / Rain)", new[] { UsePlanarReflectionProperty, PlanarReflectionTextureProperty,
                 "_PlanarReflectionBlend", "_PlanarReflectionDistortion", "_PlanarReflectionRoughnessFade",
@@ -70,7 +71,8 @@ namespace Water.Editor
             ("CapillaryNormal", WorldNormalMode),
             ("TroughAO", 4),
             ("CloudShadow", 5),
-            ("PlanarReflection", 7)
+            ("PlanarReflection", 7),
+            ("Caustics", 6)
         };
 
         private static readonly string[] DebugViewLabels = DebugModeLabels
@@ -234,13 +236,11 @@ namespace Water.Editor
             if (EditorGUI.EndChangeCheck())
             {
                 editor.RegisterPropertyChangeUndo(modeProperty.displayName);
-                bool useSubMode = selection >= DebugModes.Length;
-                modeProperty.floatValue = useSubMode
-                    ? DebugSubModes[selection - DebugModes.Length].BaseMode
-                    : selection;
+                var (baseMode, subMode) = GetDebugModeValues(selection);
+                modeProperty.floatValue = baseMode;
                 if (supportsSubMode)
                 {
-                    subModeProperty.floatValue = useSubMode ? 1f : 0f;
+                    subModeProperty.floatValue = subMode;
                 }
             }
 
@@ -278,6 +278,18 @@ namespace Water.Editor
 
             EditorGUI.showMixedValue = wasMixed;
             MaterialEditor.EndProperty();
+        }
+
+        internal static (int BaseMode, int SubMode) GetDebugModeValues(int selection)
+        {
+            return selection >= DebugModes.Length
+                ? (DebugSubModes[selection - DebugModes.Length].BaseMode, 1)
+                : (selection, 0);
+        }
+
+        internal static int FindDebugView(string label)
+        {
+            return System.Array.IndexOf(DebugViewLabels, label);
         }
 
         private static int GetDebugMode(float value)

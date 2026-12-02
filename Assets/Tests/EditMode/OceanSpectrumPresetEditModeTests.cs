@@ -140,11 +140,11 @@ public sealed class OceanSpectrumPresetEditModeTests
     }
 
     [TestCase(BuiltInOceanProfile.GoldenCinematic, 13.5f, 160000f, 0.72f,
-        1.10f, 0.92f, 0.72f, 0.58f, 0.62f, 1.28f, 0.24f, 0.42f, 0f, 420f)]
+        1.10f, 0.92f, 0.72f, 0.58f, 0.48f, 1.28f, 0.24f, 0.42f, 0f, 420f)]
     [TestCase(BuiltInOceanProfile.CrystalShallows, 7.5f, 45000f, 0.55f,
         0.65f, 0.70f, 0.68f, 0.62f, 0.28f, 1.05f, 0.28f, 0.22f, 0f, 520f)]
     [TestCase(BuiltInOceanProfile.NordicStorm, 22f, 140000f, 0.32f,
-        1.28f, 1.18f, 1.05f, 0.95f, 1.25f, 1.50f, 0.18f, 0.58f, 0.55f, 240f)]
+        1.28f, 1.18f, 1.05f, 0.95f, 0.74f, 1.50f, 0.18f, 0.58f, 0.55f, 240f)]
     public void ApplyBuiltInProfile_SetsSpecifiedSeaState(BuiltInOceanProfile profile, float windSpeed, float fetch,
         float swell, float band0, float band1, float band2, float band3, float foam, float normal, float capillary,
         float troughAO, float rain, float fog)
@@ -161,6 +161,37 @@ public sealed class OceanSpectrumPresetEditModeTests
         Assert.That(to.troughAOStrength, Is.EqualTo(troughAO));
         Assert.That(to.rainRippleStrength, Is.EqualTo(rain));
         Assert.That(to.fogDistance, Is.EqualTo(fog));
+    }
+
+    [TestCase(BuiltInOceanProfile.GoldenCinematic, new float[] { 0.56f, 0.58f, 0.60f, 0.60f },
+        new float[] { 0.14f, 0.10f, 0.05f, 0.03f }, 0.06f)]
+    [TestCase(BuiltInOceanProfile.CrystalShallows, new float[] { 0.48f, 0.50f, 0.52f, 0.54f },
+        new float[] { 0.08f, 0.06f, 0.03f, 0.02f }, 0.075f)]
+    [TestCase(BuiltInOceanProfile.NordicStorm, new float[] { 0.58f, 0.60f, 0.62f, 0.62f },
+        new float[] { 0.16f, 0.12f, 0.06f, 0.035f }, 0.065f)]
+    public void ApplyBuiltInProfile_SetsBandFoamWithoutReplacingWaveSettings(BuiltInOceanProfile profile,
+        float[] bias, float[] addition, float decayRate)
+    {
+        using var serialized = new SerializedObject(to);
+        SerializedProperty bands = serialized.FindProperty("bands");
+        SerializedProperty firstBand = bands.GetArrayElementAtIndex(0);
+        firstBand.FindPropertyRelative("lengthScale").floatValue = 200f;
+        firstBand.FindPropertyRelative("foamPower").floatValue = 1.7f;
+        serialized.ApplyModifiedPropertiesWithoutUndo();
+
+        OceanSpectrumPreset.ApplyBuiltInProfile(to, profile);
+        serialized.Update();
+
+        Assert.That(bands.arraySize, Is.EqualTo(4));
+        Assert.That(firstBand.FindPropertyRelative("lengthScale").floatValue, Is.EqualTo(200f));
+        Assert.That(firstBand.FindPropertyRelative("foamPower").floatValue, Is.EqualTo(1.7f));
+        for (int i = 0; i < bands.arraySize; i++)
+        {
+            SerializedProperty band = bands.GetArrayElementAtIndex(i);
+            Assert.That(band.FindPropertyRelative("foamBias").floatValue, Is.EqualTo(bias[i]), $"Band {i} bias");
+            Assert.That(band.FindPropertyRelative("foamAdd").floatValue, Is.EqualTo(addition[i]), $"Band {i} addition");
+            Assert.That(band.FindPropertyRelative("foamDecayRate").floatValue, Is.EqualTo(decayRate), $"Band {i} decay");
+        }
     }
 
     [Test]
