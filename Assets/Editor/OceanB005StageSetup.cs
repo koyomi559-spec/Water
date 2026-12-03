@@ -15,7 +15,7 @@ namespace Water.Editor
         private const string MenuPath = "Tools/Water/Setup Buoy & Atmosphere VFX (B005)";
         private const string ScenePath = "Assets/Scenes/FFTOcean.unity";
         private const string MeshFolder = "Assets/Models/OceanBuoy";
-        private const string MaterialFolder = "Assets/Shader/Coastal";
+        private const string MaterialFolder = "Assets/Materials/Coastal";
         private const string PrefabPath = "Assets/Prefabs/OceanBuoy_Proxy.prefab";
         private const int WaterLayer = 4;
         internal const string SprayShaderName = "Water/Ocean Spray & Mist";

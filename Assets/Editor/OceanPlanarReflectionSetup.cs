@@ -13,7 +13,7 @@ namespace Water.Editor
         private const string SourceRendererPath = "Assets/Settings/URP-HighFidelity-Renderer.asset";
         private const string ReflectionRendererPath = "Assets/Settings/URP-PlanarReflection-Renderer.asset";
         private const string PipelinePath = "Assets/Settings/URP-HighFidelity.asset";
-        private const string OceanMaterialPath = "Assets/Shader/Water_FFTOcean.mat";
+        private const string OceanMaterialPath = "Assets/Materials/Ocean/Water_FFTOcean.mat";
 
         [MenuItem(MenuPath)]
         private static void Setup()

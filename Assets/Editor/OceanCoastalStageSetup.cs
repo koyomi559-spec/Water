@@ -15,7 +15,7 @@ namespace Water.Editor
         private const string MenuPath = "Tools/Water/Setup Coastal Stage (B004)";
         private const string RootName = "CoastalStage";
         private const string MeshFolder = "Assets/Models/CoastalStage";
-        private const string MaterialFolder = "Assets/Shader/Coastal";
+        private const string MaterialFolder = "Assets/Materials/Coastal";
         internal const string ShaderName = "Water/Coastal Surface";
         internal static readonly Vector3 SandSlopePosition = new Vector3(48f, 0f, -16f);
         internal static readonly Vector3 SandSlopeScale = new Vector3(1.35f, 1f, 1.25f);

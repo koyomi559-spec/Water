@@ -8,7 +8,7 @@ namespace Water.Editor
 {
     public static class OceanFoamTextureGenerator
     {
-        private const string DefaultAssetPath = "Assets/Shader/Textures/OceanFoamDetail.png";
+        private const string DefaultAssetPath = "Assets/Textures/Ocean/OceanFoamDetail.png";
 
         public static Texture2D GenerateSeamlessFoamTexture(int size = 512, int seed = 2026)
         {
