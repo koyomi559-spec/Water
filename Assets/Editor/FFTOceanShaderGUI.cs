@@ -27,11 +27,12 @@ namespace Water.Editor
         private static readonly (string Title, string[] Properties)[] Groups =
         {
             ("Colors & Atmosphere", new[] { "_ScatterColor", "_CrestColor", "_FoamColor", "_HorizonColor", "_ZenithColor" }),
-            ("Lighting & Scatter", new[] { "_CrestScatter", "_ViewScatter", "_LightScatter", "_AmbientScatter",
+            ("Lighting & Scatter", new[] { "_CrestScatter", "_CrestScatterPower", "_CrestAbsorptionShift",
+                "_ViewScatter", "_LightScatter", "_AmbientScatter",
                 "_ScatterShadowFloor", "_ReflectionStrength", "_SkyProbeBlend", "_SunSpecular",
                 "_SunAtmosphereGlow", "_SparkleStrength", "_SparkleRoughness", "_SunDiskAngularRadius",
                 "_SpecularMultiScatter", "_SpecularMaxPeak", "_TroughAOStrength", "_TroughAODepth",
-                ReceiveShadowsProperty }),
+                "_WaveSelfShadowStrength", "_WaveSelfShadowSoftness", ReceiveShadowsProperty }),
             ("Roughness & Normals", new[] { "_Roughness", "_FoamRoughness", "_VarianceRoughnessStrength",
                 "_SpecularAAVariance", "_SpecularAAThreshold", "_SpecularAnisotropy",
                 "_NormalStrength", "_NormalVariation", "_CapillaryNormalStrength", "_CapillaryTiling",
@@ -81,7 +82,9 @@ namespace Water.Editor
             ("CapillaryEnvelope", WorldNormalMode, 2),
             ("RainRipples", WorldNormalMode, 3),
             ("LeanVsProjectedAA", 2, 1),
-            ("SpecLobeSplit", 5, 2)
+            ("SpecLobeSplit", 5, 2),
+            ("CrestThinness", 4, 2),
+            ("WaveSelfShadow", 4, 3)
         };
 
         private static readonly string[] DebugViewLabels = DebugModeLabels

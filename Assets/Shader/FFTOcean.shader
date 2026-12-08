@@ -2,7 +2,7 @@
 // URP 四波段 FFT 海洋主渲染着色器（FFTOcean.shader）
 // 作用：配合 FFTOceanSurface 挂载的近密远疏径向网格，完成四尺度海面的最终着色：
 //   - 顶点阶段：按局部网格间距自适应选择 Mip 等级，叠加四层三维波浪位移并向地平线平滑衰减；
-//              同时预计算视空间深度与竖直环境球谐光照传给片元以节省逐像素算力。
+//              同时传递视空间深度、波峰突起度、波谷凹度与波浪自阴影。
 //   - 片元阶段：仅采样 4 次 _OceanSlope0..3 同时取得四层坡度、二阶矩与白沫；叠加相机深度接触泡沫、
 //              投影空间 AA 与双瓣 GGX 太阳高光、波峰次表面散射、粗糙度菲涅尔、天空+探针反射、主光阴影与远雾。
 // ============================================================================
@@ -19,6 +19,8 @@ Shader "Water/FFT Ocean"
 
         // ==================== 次表面散射与光照强度 ====================
         _CrestScatter ("Crest Scatter Strength", Range(0, 3)) = 0.46         // 波峰逆光透射散射强度
+        _CrestScatterPower ("Crest Forward Focus", Range(1.5, 8)) = 3.8
+        _CrestAbsorptionShift ("Crest Thin-Thick Shift", Range(0, 3)) = 1.15
         _ViewScatter ("View Scatter Strength", Range(0, 1)) = 0.62           // 俯视角度（近垂直视角）的水体散射权重
         _LightScatter ("Lit Scatter Strength", Range(0, 1)) = 0.16           // 朝向太阳的迎光面水体散射权重
         _AmbientScatter ("Ambient Scatter Strength", Range(0, 1)) = 0.28     // 环境球谐（SH）漫反射补光强度
@@ -29,6 +31,8 @@ Shader "Water/FFT Ocean"
         _SkyProbeBlend ("Sky / Probe Blend", Range(0, 1)) = 0.32
         _TroughAOStrength ("Wave Trough AO Strength", Range(0, 0.85)) = 0.38
         _TroughAODepth ("Wave Trough AO Depth (m)", Range(0.5, 8)) = 2.6
+        _WaveSelfShadowStrength ("Wave Self-Shadow Strength", Range(0, 1)) = 0.65
+        _WaveSelfShadowSoftness ("Wave Self-Shadow Softness", Range(0.04, 0.5)) = 0.18
         [ToggleOff] _ReceiveShadows ("Receive Shadows", Float) = 1.0
 
         // ==================== 粗糙度与法线细节 ====================
@@ -178,6 +182,7 @@ Shader "Water/FFT Ocean"
             SAMPLER(sampler_OceanCapillaryArray);
             float4 _OceanCapillaryArrayParams; // x = active, y = invPatchLength, z = invLoopPeriod, w = sliceCount
             float4 _OceanWindDirection; // xy = unit wind XZ, z = windSpeed (m/s), w = gust
+            float _OceanWaveHeightScale;
 
             #if defined(_OCEAN_FOAM_DETAIL)
             TEXTURE2D(_FoamDetailTex);
@@ -229,6 +234,8 @@ Shader "Water/FFT Ocean"
                 float _TroughAOStrength, _TroughAODepth, _DebugSubMode;
                 float _SpecularAAVariance, _SpecularAAThreshold, _SpecularAnisotropy;
                 float _SunDiskAngularRadius, _SpecularMultiScatter, _SpecularMaxPeak;
+                float _CrestScatterPower, _CrestAbsorptionShift;
+                float _WaveSelfShadowStrength, _WaveSelfShadowSoftness;
             CBUFFER_END
 
             // ==================== 语义化渲染常量（按来源与可调性分类） ====================
@@ -246,7 +253,6 @@ Shader "Water/FFT Ocean"
             static const float2 kNormalModFreqA = float2(0.12, 0.087);       // 去平铺低频余弦波频率 A（与 B 非正交且频率比互不整除）
             static const float2 kNormalModFreqB = float2(-0.063, 0.14);      // 去平铺低频余弦波频率 B（用于在远处打散周期重复感）
             static const float kNormalVariationDistance = 35.0;              // 法线空间去平铺调制随距离渐入的特征距离（米）
-            static const float kMaxCrestHeight = 4.0;                        // 参与波峰次表面散射的最大波高截断值（米，需与项目浪高匹配）
 
             // 顶点着色器输入结构体（对应 FFTOceanSurface.CreateGrid 生成的径向网格数据）
             struct Attributes
@@ -261,9 +267,8 @@ Shader "Water/FFT Ocean"
                 float4 positionCS : SV_POSITION; // 裁剪空间顶点坐标
                 float3 positionWS : TEXCOORD0;   // 施加波浪位移后的世界空间坐标
                 float2 restPosition : TEXCOORD1; // 未位移前的静止海面世界 XZ 坐标（用于采样法线与泡沫，确保相位稳定）
-                float waveHeight : TEXCOORD2;    // Band 0/1 有符号主波高度，驱动波峰透光与波谷遮蔽
+                float4 waveMetrics : TEXCOORD2;  // x = height, y = crest prominence, z = sun visibility, w = trough concavity
                 float viewDepth : TEXCOORD3;     // 水面在相机视空间中的线性深度（顶点预计算以省片元矩阵乘法）
-                half3 ambientSH : TEXCOORD4;     // 竖直朝上方向的球谐环境光（顶点预计算以省逐像素 SH 求值）
             };
 
             // 根据未位移的世界 XZ 坐标和波段索引（0~3），计算对应频谱贴图的采样 UV。
@@ -291,6 +296,14 @@ Shader "Water/FFT Ocean"
                 return any(_BandTiling > 0.0) ? _OceanSimulationTime : _Time.y;
             }
 
+            float ResolveOceanWaveHeightScale()
+            {
+                float fallbackScale = max(0.5, _TroughAODepth);
+                return (any(_BandTiling > 0.0) && _OceanWaveHeightScale > 0.05)
+                    ? max(0.35, _OceanWaveHeightScale)
+                    : fallbackScale;
+            }
+
             // 顶点着色器：将径向网格平移至相机下方，按局部顶点间距选取 Mip 采样四层位移并推动海面顶点。
             Varyings Vert(Attributes input)
             {
@@ -314,7 +327,8 @@ Shader "Water/FFT Ocean"
 
                 // 远离相机靠近远裁剪面时平滑衰减几何位移，使海平线保持平整自然
                 float2 fadeRange = kDisplacementFadeRange * _ProjectionParams.z;
-                float displacementFade = 1.0 - smoothstep(fadeRange.x, fadeRange.y, length(input.positionOS.xz));
+                float vertexDist = length(input.positionOS.xz);
+                float displacementFade = 1.0 - smoothstep(fadeRange.x, fadeRange.y, vertexDist);
                 float3 offset = d0 * _BandWeight.x + d1 * _BandWeight.y + d2 * _BandWeight.z + d3 * _BandWeight.w;
 
                 float shoreFactor = EvaluateShoreDampFactor(rest.xz);
@@ -334,8 +348,54 @@ Shader "Water/FFT Ocean"
                 output.positionWS = rest + offset * displacementScale + coastalOffset;
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.viewDepth = -TransformWorldToView(output.positionWS).z;
-                output.ambientSH = SampleSH(half3(0, 1, 0));
-                output.waveHeight = (d0.y * _BandWeight.x + d1.y * _BandWeight.y) * displacementScale + coastalOffset.y;
+
+                float fftHeight012 = (d0.y * _BandWeight.x + d1.y * _BandWeight.y + d2.y * _BandWeight.z) *
+                    displacementScale;
+                float waveHeight = fftHeight012 + coastalOffset.y;
+                float mean0 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement0, sampler_OceanDisplacement0,
+                    BandUV(rest.xz, 0), mip.x + 2.5).y;
+                float mean1 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement1, sampler_OceanDisplacement0,
+                    BandUV(rest.xz, 1), mip.y + 2.5).y;
+                float mean2 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement2, sampler_OceanDisplacement0,
+                    BandUV(rest.xz, 2), mip.z + 2.5).y;
+                float meanHeight = dot(float3(mean0, mean1, mean2), _BandWeight.xyz) * displacementScale;
+                float crestProminence = max(0.0, fftHeight012 - meanHeight) + max(0.0, coastalOffset.y);
+                float troughConcavity = max(0.0, meanHeight - fftHeight012);
+
+                // Compare the steepest sampled wave horizon with the sun's elevation.
+                float waveSunShadow = 1.0;
+                UNITY_BRANCH
+                if (_WaveSelfShadowStrength > 0.001 && _MainLightPosition.y > 0.015 && _MainLightPosition.y < 0.92
+                    && displacementScale > 0.05 && vertexDist < 380.0)
+                {
+                    float3 sunDir = normalize(_MainLightPosition.xyz);
+                    float sunXZLen = max(length(sunDir.xz), 1e-4);
+                    float2 sunXZ = sunDir.xz / sunXZLen;
+                    float tanSun = sunDir.y / sunXZLen;
+
+                    float2 nearXZ = rest.xz + sunXZ * 6.0;
+                    float near0 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement0, sampler_OceanDisplacement0,
+                        BandUV(nearXZ, 0), mip.x + 1.0).y;
+                    float near1 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement1, sampler_OceanDisplacement0,
+                        BandUV(nearXZ, 1), mip.y + 1.0).y;
+                    float h1 = dot(float2(near0, near1), _BandWeight.xy) * displacementScale;
+
+                    float2 farXZ = rest.xz + sunXZ * 20.0;
+                    float far0 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement0, sampler_OceanDisplacement0,
+                        BandUV(farXZ, 0), mip.x + 2.0).y;
+                    float far1 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement1, sampler_OceanDisplacement0,
+                        BandUV(farXZ, 1), mip.y + 2.0).y;
+                    float h2 = dot(float2(far0, far1), _BandWeight.xy) * displacementScale;
+
+                    float hSelf = (d0.y * _BandWeight.x + d1.y * _BandWeight.y) * displacementScale;
+                    float occTan = max((h1 - hSelf) / 6.0, (h2 - hSelf) / 20.0);
+                    float soft = max(0.04, _WaveSelfShadowSoftness);
+                    float rawShadow = 1.0 - smoothstep(tanSun - soft, tanSun + soft, occTan);
+                    float shadowDistFade = 1.0 - smoothstep(220.0, 380.0, vertexDist);
+                    waveSunShadow = lerp(1.0, rawShadow, saturate(_WaveSelfShadowStrength) * shadowDistFade);
+                }
+
+                output.waveMetrics = float4(waveHeight, crestProminence, waveSunShadow, troughConcavity);
                 return output;
             }
 
@@ -585,46 +645,59 @@ Shader "Water/FFT Ocean"
                 return shapedContact * _ContactFoam * lerp(0.45, 1.0, foamDetail);
             }
 
-            float EvaluateTroughAO(float waveHeight, float3 normal, float foam)
+            float EvaluateTroughAO(float waveHeight, float troughConcavity, float3 macroNormal, float foam)
             {
                 float ao = 1.0;
                 UNITY_BRANCH
                 if (_TroughAOStrength > 0.0)
                 {
-                    float troughDepth = max(0.0, -waveHeight);
-                    float troughNorm = saturate(troughDepth / max(0.5, _TroughAODepth));
-                    float steepness = lerp(0.65, 1.15, saturate(1.0 - normal.y) * 2.0);
+                    float aoScale = (_BandTiling.x > 0.0 && _OceanWaveHeightScale > 0.05)
+                        ? max(0.35, min(_TroughAODepth, ResolveOceanWaveHeightScale() * 1.15))
+                        : max(0.5, _TroughAODepth);
+                    float troughDepth = max(0.0, -waveHeight) * 0.65 + max(0.0, troughConcavity) * 0.90;
+                    float troughNorm = saturate(troughDepth / aoScale);
+                    float steepness = lerp(0.65, 1.20, saturate((1.0 - macroNormal.y) * 2.2));
                     float troughFactor = troughNorm * steepness * (1.0 - foam * 0.5);
                     ao = clamp(1.0 - _TroughAOStrength * troughFactor, 0.15, 1.0);
                 }
                 return ao;
             }
 
-            // 分别计算太阳照亮的水体散射与环境球谐补光。
-            float3 EvaluateScatter(Varyings input, float3 normal, float3 view, Light sun,
-                float nv, float nl, float visibility, OceanAtmosphere atmosphere, out float3 ambientBody)
+            // Split direct body light, thin-crest transmission and ambient body light.
+            void EvaluateScatter(Varyings input, float3 macroNormal, float3 view, Light sun, float foam,
+                half3 macroAmbientSH, float heightScale, float sunUp, float directSunVis, OceanAtmosphere atmosphere,
+                out float3 deepBodyDirect, out float3 crestSSS, out float3 ambientBody, out float waveThinness)
             {
-                // 浪尖薄度：高度越高、坡面越陡，水层越薄越透光
-                float crestHeight = max(0.0, input.waveHeight);
-                float crestNorm = saturate(crestHeight / max(0.5, kMaxCrestHeight));
-                float waveThinness = pow(crestNorm, 0.85) * lerp(0.55, 1.35, saturate(1.0 - normal.y) * 2.2);
-                // 逆光 + 侧逆光穿透：以法线偏折后的散射方向替代纯太阳方向
-                float3 scatterDir = normalize(sun.direction + normal * 0.35);
+                float rawThinness = saturate((max(0.0, input.waveMetrics.x) * 0.45
+                    + max(0.0, input.waveMetrics.y) * 0.95) / max(0.35, heightScale));
+                float macroSteepness = saturate((1.0 - macroNormal.y) * 2.4);
+                waveThinness = pow(rawThinness, 0.85) * lerp(0.55, 1.35, macroSteepness);
+                float macroSunDot = dot(macroNormal, sun.direction);
+                float nlMacro = saturate(macroSunDot);
+                float macroNV = max(saturate(dot(macroNormal, view)), 0.001);
+                float omL = 1.0 - nlMacro;
+                float omL2 = omL * omL;
+                float incidentTransmission = 1.0 - (kWaterF0 + (1.0 - kWaterF0) * (omL2 * omL2 * omL));
+
+                float3 scatterDir = normalize(sun.direction + macroNormal * 0.35);
                 float backLight = saturate(dot(-view, scatterDir));
-                float crestFacing = saturate(0.65 - 0.55 * dot(normal, sun.direction));
-                float backCrest = pow(backLight, 2.2) * crestFacing;
-                float wrapSun = saturate((dot(normal, sun.direction) + 0.45) / 1.45);
-                float sideCrest = wrapSun * (1.0 - nv * 0.55) * 0.30;
-                float crest = waveThinness * (backCrest * 1.45 + sideCrest) * _CrestScatter;
-                // 深海体散射：保留中掠射角可读性，防止墨黑铁皮感
-                float viewBody = lerp(0.28, 1.0, nv * sqrt(nv));
-                float wrapLight = saturate((dot(normal, sun.direction) + 0.35) / 1.35);
-                float bodyScatter = _ViewScatter * viewBody + _LightScatter * lerp(nl, wrapLight, 0.55);
-                float3 scatter = (_CrestColor.rgb * crest + _ScatterColor.rgb * bodyScatter)
-                    * sun.color * lerp(_ScatterShadowFloor, 1.0, visibility);
-                ambientBody = (_ScatterColor.rgb + _CrestColor.rgb * (waveThinness * 0.16 * _CrestScatter))
-                    * input.ambientSH * (_AmbientScatter * atmosphere.ambientScale);
-                return scatter;
+                float crestFacing = saturate(0.70 - 0.55 * macroSunDot);
+                float backCrest = pow(backLight, max(1.5, _CrestScatterPower)) * crestFacing;
+                float wrapSun = saturate((macroSunDot + 0.40) / 1.40);
+                float sideCrest = wrapSun * (1.0 - macroNV * 0.55) * 0.24;
+                float thinColorWeight = exp(-_CrestAbsorptionShift * saturate(1.0 - waveThinness));
+                float3 crestTint = lerp(_ScatterColor.rgb, _CrestColor.rgb, thinColorWeight);
+                float crestFoamDamp = 1.0 - saturate(foam) * 0.85;
+                crestSSS = crestTint * (waveThinness * (backCrest * 1.85 + sideCrest) * _CrestScatter
+                    * incidentTransmission * sunUp * directSunVis * crestFoamDamp) * sun.color;
+
+                float viewBody = lerp(0.28, 1.0, macroNV * sqrt(macroNV));
+                float wrapLight = saturate((macroSunDot + 0.35) / 1.35);
+                float bodyFactor = _ViewScatter * viewBody + _LightScatter * lerp(nlMacro, wrapLight, 0.55);
+                deepBodyDirect = _ScatterColor.rgb * bodyFactor * sun.color * sunUp
+                    * lerp(_ScatterShadowFloor, 1.0, directSunVis);
+                ambientBody = (_ScatterColor.rgb + _CrestColor.rgb * (waveThinness * 0.14 * _CrestScatter))
+                    * macroAmbientSH * (_AmbientScatter * atmosphere.ambientScale);
             }
 
             half4 SamplePlanarReflection(float3 normal, float3 view, float2 screenUV, float envRoughness)
@@ -662,7 +735,8 @@ Shader "Water/FFT Ocean"
 
             // 计算水面环境反射：将程序化天空渐变（含太阳大气散射）与 URP 反射探针（GlossyEnvironmentReflection）融合。
             half3 EvaluateOceanReflection(float3 normal, float3 planarNormal, float3 view, float3 positionWS,
-                float2 screenUV, float envRoughness, float envRoughnessRoot, OceanAtmosphere atmosphere, Light sun)
+                float2 screenUV, float troughSkyAO, half3 deepBounceColor,
+                float envRoughness, float envRoughnessRoot, OceanAtmosphere atmosphere, Light sun)
             {
                 float3 reflected = reflect(-view, normal);
                 // 将反射向量抬升至地平线以上，避免陡峭波面反射出地平线以下的黑底
@@ -675,9 +749,13 @@ Shader "Water/FFT Ocean"
                 half probeGate = smoothstep(0.0h, 0.20h, atmosphere.ambientScale);
                 half3 probe = GlossyEnvironmentReflection(reflected, positionWS, envRoughnessRoot, 1.0h, screenUV) * probeGate;
                 half3 reflection = lerp(sky, probe, saturate((half)_SkyProbeBlend));
+                float grazingWeight = (1.0 - saturate(reflected.y)) * (1.0 - saturate(reflected.y));
+                float skyOcclusion = lerp(1.0, troughSkyAO, grazingWeight);
+                reflection = lerp(deepBounceColor, reflection, (half)skyOcclusion);
             #if defined(_OCEAN_PLANAR_REFLECTION)
                 half4 planar = SamplePlanarReflection(planarNormal, view, screenUV, envRoughness);
-                reflection = lerp(reflection, planar.rgb, planar.a);
+                half planarProtection = lerp(1.0h, (half)troughSkyAO, (half)(grazingWeight * 0.25));
+                reflection = lerp(reflection, planar.rgb * planarProtection, planar.a);
             #endif
                 return reflection * _ReflectionStrength;
             }
@@ -816,7 +894,7 @@ Shader "Water/FFT Ocean"
             // 综合计算单像素的受光水体颜色与白沫合成：
             // 组合 (1 - F) * 水下颜色 + F * 环境反射 + 双瓣 GGX 太阳高光，最后叠受光泡沫。
             float3 EvaluateLitWater(Varyings input, float2 screenUV, float3 normal, float3 normalDx, float3 normalDy,
-                float3 planarNormal, float3 view, float foam,
+                float3 planarNormal, float3 macroNormal, float3 view, float foam,
                 float contactFoam, float rainSplashCrown, float distanceWS,
             #if defined(_OCEAN_REFRACTION)
                 float3 refractedColor, half3 transmittance, half3 causticsRGB,
@@ -833,10 +911,17 @@ Shader "Water/FFT Ocean"
                     (1.0 + kFresnelRoughnessScale * envRoughness * envRoughnessRoot);
                 float fresnel = WaterFresnel(nv, fresnelExponent, grazingScale);
 
-                // 水体内部散射
-                float3 ambientBody;
-                float3 scatter = EvaluateScatter(input, normal, view, sun, nv, nl, directVisibility,
-                    atmosphere, ambientBody);
+                float waveSunShadow = saturate(input.waveMetrics.z);
+                float directSunVis = directVisibility * waveSunShadow;
+                float sunUp = smoothstep(-0.02, 0.14, sun.direction.y);
+                float heightScale = ResolveOceanWaveHeightScale();
+                half3 macroAmbientSH = SampleSH(half3(macroNormal));
+                float3 deepBodyDirect, crestSSS, ambientBody;
+                float waveThinness;
+                EvaluateScatter(input, macroNormal, view, sun, foam, macroAmbientSH, heightScale, sunUp, directSunVis,
+                    atmosphere, deepBodyDirect, crestSSS, ambientBody, waveThinness);
+                float troughSkyAO = EvaluateTroughAO(input.waveMetrics.x, input.waveMetrics.w, macroNormal, foam);
+                float3 deepBody = deepBodyDirect + ambientBody * troughSkyAO;
 
                 // 仅直接太阳高光叠加最终世界法线的投影空间 AA。
                 OceanProjectedAAKernel aaKernel = EvaluateOceanProjectedAA(normal, normalDx, normalDy,
@@ -850,33 +935,43 @@ Shader "Water/FFT Ocean"
                     kSunGrazingFade, _SpecularMaxPeak);
 
                 float3 directSpecular = sun.color * specResult.total * directVisibility;
+                directSpecular *= lerp(0.25, 1.0, waveSunShadow);
             #if defined(_DEBUG_MODE_SCATTERSPLIT)
-                return scatter + ambientBody;
+                float3 scatterDebug = deepBody + crestSSS;
+                UNITY_BRANCH
+                if (_DebugSubMode >= 1.5 && _DebugSubMode < 2.5)
+                    scatterDebug = float3(saturate(waveThinness), saturate(Luminance(crestSSS) * 2.5),
+                        saturate(input.waveMetrics.y / max(0.35, heightScale)));
+                else if (_DebugSubMode >= 2.5 && _DebugSubMode < 3.5)
+                    scatterDebug = waveSunShadow.xxx;
+                return scatterDebug;
             #elif defined(_DEBUG_MODE_SPECULAR)
                 UNITY_BRANCH
                 if (_DebugSubMode >= 0.5 && _DebugSubMode < 1.5)
                     directSpecular = cloudVisibility.xxx;
                 else if (_DebugSubMode >= 1.5 && _DebugSubMode < 2.5)
                     directSpecular = float3(specResult.broad, specResult.sparkle, specResult.multiScatter)
-                        * (Luminance(sun.color) * directVisibility);
+                        * (Luminance(sun.color) * directVisibility * lerp(0.25, 1.0, waveSunShadow));
                 return directSpecular;
             #else
-                float troughAO = EvaluateTroughAO(input.waveHeight, normal, foam);
-                scatter += ambientBody * troughAO;
+                half3 deepBounceColor = (half3)(_ScatterColor.rgb
+                    * (macroAmbientSH * (_AmbientScatter * atmosphere.ambientScale)
+                        + sun.color * (_ViewScatter * 0.18 + _LightScatter * 0.12) * sunUp
+                        * lerp(_ScatterShadowFloor, 1.0, directSunVis)));
                 float3 environment = EvaluateOceanReflection(normal, planarNormal, view, input.positionWS, screenUV,
-                    envRoughness, envRoughnessRoot, atmosphere, sun) * troughAO;
+                    troughSkyAO, deepBounceColor, envRoughness, envRoughnessRoot, atmosphere, sun);
 
             #if defined(_OCEAN_REFRACTION)
                 float3 litRefracted = refractedColor * (1.0 + causticsRGB * 1.45)
                     + causticsRGB * (0.03 * saturate(Luminance(refractedColor) * 5.0));
-                float3 underwater = litRefracted * transmittance + scatter * (1.0 - transmittance);
+                float3 underwater = litRefracted * transmittance + deepBody * (1.0 - transmittance) + crestSSS;
             #else
-                float3 underwater = scatter;
+                float3 underwater = deepBody + crestSSS;
             #endif
                 float sunLum = Luminance(sun.color);
                 float3 foamSunTint = lerp(sun.color, sunLum.xxx, _FoamSunDesaturation);
                 float3 foamDirect = foamSunTint * lerp(_FoamShadowFloor, 1.0, nl * directVisibility);
-                float3 foamAmbient = input.ambientSH * (_FoamAmbientTint * atmosphere.ambientScale);
+                float3 foamAmbient = macroAmbientSH * (_FoamAmbientTint * atmosphere.ambientScale);
                 // Layer 1：水下浸润的青绿气泡丝（位于菲涅尔反射之下）
                 float subsurfaceFoamMask = smoothstep(0.04, 0.72, foam);
                 float3 foamLight = foamDirect + foamAmbient;
@@ -963,9 +1058,10 @@ Shader "Water/FFT Ocean"
                 // Contact keeps its original breakup; wave/breaker foam was already damped and eroded above.
                 float finalFoam = saturate(surface.foam + contactContribution);
                 float2 macroSlope = surface.slope;
+                float3 macroNormal = normalize(float3(-macroSlope.x, 1.0, -macroSlope.y));
                 CapillaryDetail capillary;
                 EvaluateCapillaryDetail(input.restPosition, distanceWS,
-                    input.waveHeight, finalFoam, surface.slopeVariance, capillary);
+                    input.waveMetrics.x, finalFoam, surface.slopeVariance, capillary);
                 OceanRainRipples rain = (OceanRainRipples)0;
                 UNITY_BRANCH
                 if (_RainRippleStrength > 0.0001)
@@ -1102,13 +1198,16 @@ Shader "Water/FFT Ocean"
                 float foamFade = exp(-distanceWS / max(1.0, _FoamDistance));
                 return half4(detailFade, displacementFade, foamFade, 1.0);
             #else
+                half4 result;
             #if defined(_DEBUG_MODE_SCATTERSPLIT)
                 UNITY_BRANCH
                 if (_DebugSubMode >= 0.5 && _DebugSubMode < 1.5)
                 {
-                    float troughAO = EvaluateTroughAO(input.waveHeight, normal, finalFoam);
-                    return half4(troughAO.xxx, 1.0);
+                    float troughAO = EvaluateTroughAO(input.waveMetrics.x, input.waveMetrics.w, macroNormal, finalFoam);
+                    result = half4(troughAO.xxx, 1.0);
                 }
+                else
+                {
             #endif
                 Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
                 half cloudVisibility = SampleCloudTransmittance(input.positionWS, sun.direction);
@@ -1120,18 +1219,22 @@ Shader "Water/FFT Ocean"
             #endif
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
-                float3 water = EvaluateLitWater(input, screenUV, normal, normalDx, normalDy, planarNormal, view, finalFoam,
+                float3 water = EvaluateLitWater(input, screenUV, normal, normalDx, normalDy, planarNormal, macroNormal, view, finalFoam,
                     contactContribution, rain.splashCrown, distanceWS,
             #if defined(_OCEAN_REFRACTION)
                     refractedColor, transmittance, causticsRGB,
             #endif
                     surface.slopeVariance, sun, cloudVisibility, directVisibility, atmosphere);
             #if defined(_DEBUG_MODE_SCATTERSPLIT) || defined(_DEBUG_MODE_SPECULAR)
-                return half4(water, 1.0);
+                result = half4(water, 1.0);
             #else
-                return half4(EvaluateAtmosphereFogWithSun(water, distanceWS, -view, atmosphere,
+                result = half4(EvaluateAtmosphereFogWithSun(water, distanceWS, -view, atmosphere,
                     sun.direction, sun.color, (half)_SunAtmosphereGlow), 1.0);
             #endif
+            #if defined(_DEBUG_MODE_SCATTERSPLIT)
+                }
+            #endif
+                return result;
             #endif
             }
             ENDHLSL

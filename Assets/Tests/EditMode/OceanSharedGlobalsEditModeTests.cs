@@ -199,7 +199,7 @@ public sealed class OceanSharedGlobalsEditModeTests
             Assert.That(FFTOceanShaderGUI.GetDebugModeValues(selection), Is.EqualTo((original.BaseMode, 2)));
             Assert.That(FFTOceanShaderGUI.GetDebugViewSelection(original.BaseMode, 1.75f), Is.EqualTo(selection));
             Assert.That(FFTOceanShaderGUI.GetDebugViewSelection(original.BaseMode, 1f), Is.EqualTo(original.BaseMode));
-            Assert.That(FFTOceanShaderGUI.GetDebugViewSelection(4, 2f), Is.EqualTo(4));
+            Assert.That(FFTOceanShaderGUI.GetDebugViewSelection(4, 99f), Is.EqualTo(4));
         }
         finally
         {
