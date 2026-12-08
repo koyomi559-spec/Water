@@ -66,13 +66,13 @@ namespace Water.Editor
         };
         private static readonly string[] DebugModeLabels = DebugModes.Select(mode => mode.Label).ToArray();
 
-        private static readonly (string Label, int BaseMode)[] DebugSubModes =
+        private static readonly (string Label, int BaseMode, int SubMode)[] DebugSubModes =
         {
-            ("CapillaryNormal", WorldNormalMode),
-            ("TroughAO", 4),
-            ("CloudShadow", 5),
-            ("PlanarReflection", 7),
-            ("Caustics", 6)
+            ("CapillaryNormal", WorldNormalMode, 1),
+            ("TroughAO", 4, 1),
+            ("CloudShadow", 5, 1),
+            ("PlanarReflection", 7, 1),
+            ("Caustics", 6, 1)
         };
 
         private static readonly string[] DebugViewLabels = DebugModeLabels
@@ -217,19 +217,15 @@ namespace Water.Editor
             MaterialProperty subModeProperty)
         {
             int mode = GetDebugMode(modeProperty.floatValue);
-            int selection = mode;
             bool supportsSubMode = subModeProperty != null;
-            int subModeIndex = System.Array.FindIndex(DebugSubModes, view => view.BaseMode == mode);
-            bool canUseSubMode = supportsSubMode && subModeIndex >= 0;
-            if (canUseSubMode && subModeProperty.floatValue >= 0.5f && subModeProperty.floatValue < 1.5f)
-            {
-                selection = DebugModes.Length + subModeIndex;
-            }
+            int selection = supportsSubMode ? GetDebugViewSelection(mode, subModeProperty.floatValue) : mode;
+            bool subModeIsMixed = supportsSubMode && subModeProperty.hasMixedValue
+                && System.Array.Exists(DebugSubModes, view => view.BaseMode == mode);
 
             Rect position = EditorGUILayout.GetControlRect();
             MaterialEditor.BeginProperty(position, modeProperty);
             bool wasMixed = EditorGUI.showMixedValue;
-            EditorGUI.showMixedValue = modeProperty.hasMixedValue || (canUseSubMode && subModeProperty.hasMixedValue);
+            EditorGUI.showMixedValue = modeProperty.hasMixedValue || subModeIsMixed;
             EditorGUI.BeginChangeCheck();
             selection = EditorGUI.Popup(position, modeProperty.displayName, selection,
                 supportsSubMode ? DebugViewLabels : DebugModeLabels);
@@ -282,9 +278,19 @@ namespace Water.Editor
 
         internal static (int BaseMode, int SubMode) GetDebugModeValues(int selection)
         {
-            return selection >= DebugModes.Length
-                ? (DebugSubModes[selection - DebugModes.Length].BaseMode, 1)
-                : (selection, 0);
+            if (selection < DebugModes.Length)
+                return (selection, 0);
+
+            var view = DebugSubModes[selection - DebugModes.Length];
+            return (view.BaseMode, view.SubMode);
+        }
+
+        internal static int GetDebugViewSelection(int baseMode, float subModeValue)
+        {
+            int subMode = Mathf.RoundToInt(subModeValue);
+            int index = System.Array.FindIndex(DebugSubModes,
+                view => view.BaseMode == baseMode && view.SubMode == subMode);
+            return index >= 0 ? DebugModes.Length + index : baseMode;
         }
 
         internal static int FindDebugView(string label)

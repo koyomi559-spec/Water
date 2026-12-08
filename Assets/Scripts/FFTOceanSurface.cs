@@ -19,6 +19,8 @@ public sealed class FFTOceanSurface : MonoBehaviour
     /// <summary>支持叠加的海洋频段数量上限（4 层多尺度级联波浪）。</summary>
     private const int BandCount = 4;
 
+    private const float MinimumWaveHeightScale = 0.35f;
+
     /// <summary>径向网格指数拉伸系数：越大则近处顶点越密、远处跨度增长越快。</summary>
     private const float GridFalloff = 5.5f;
 
@@ -50,6 +52,14 @@ public sealed class FFTOceanSurface : MonoBehaviour
 
     /// <summary>Shader 属性 ID：径向网格跟随相机的世界中心坐标（XZ 随相机，Y 为海平面高度）。</summary>
     private static readonly int GridCenterId = Shader.PropertyToID("_GridCenter");
+
+    internal static readonly int SimulationTimeId = Shader.PropertyToID("_OceanSimulationTime");
+    private static readonly int WindDirectionId = Shader.PropertyToID("_OceanWindDirection");
+    private static readonly int MainDisplacementId = Shader.PropertyToID("_OceanMainDisplacementTex");
+    private static readonly int MainWaveParamsId = Shader.PropertyToID("_OceanMainWaveParams");
+    private static readonly int WaveHeightScaleId = Shader.PropertyToID("_OceanWaveHeightScale");
+
+    private static FFTOceanSurface sharedGlobalsOwner;
 
     /// <summary>海面径向网格跟随的 Game 主相机；留空时自动回退到 Camera.main（SceneView 渲染时也保持锁定该主相机，便于在 Scene View 观察网格与 LOD）。</summary>
     [SerializeField] private Camera viewCamera;
@@ -198,6 +208,8 @@ public sealed class FFTOceanSurface : MonoBehaviour
     {
         bool changed = false;
         Vector4 tiling = Vector4.zero, texelOffset = Vector4.zero, weights = Vector4.zero;
+        InitialSpectrumGenerator firstReadyBand = null;
+        float waveHeightSquared = 0f;
         for (int i = 0; i < BandCount; i++)
         {
             InitialSpectrumGenerator band = bands != null && i < bands.Length ? bands[i] : null;
@@ -218,11 +230,57 @@ public sealed class FFTOceanSurface : MonoBehaviour
             // IFFT 的原点位于纹素 (0,0) 中心，需加半个纹素偏移对齐采样位置
             texelOffset[i] = 0.5f / displacement.width;
             weights[i] = Mathf.Max(0f, bandWeights[i]);
+            firstReadyBand ??= band;
+            if (weights[i] > 0f)
+                waveHeightSquared += EvaluateWaveHeightSquared(band, weights[i]);
         }
+
+        InitialSpectrumGenerator mainBand = bands != null && bands.Length > 0 ? bands[0] : null;
+        Shader.SetGlobalFloat(SimulationTimeId, (float)(firstReadyBand?.SimulationTime ?? 0d));
+        Shader.SetGlobalVector(WindDirectionId, GetWindDirection(mainBand));
+        Shader.SetGlobalTexture(MainDisplacementId, boundDisplacements[0]);
+        Shader.SetGlobalVector(MainWaveParamsId, tiling.x > 0f
+            ? new Vector4(tiling.x, texelOffset.x, weights.x, 1f)
+            : Vector4.zero);
+        float waveHeight = float.IsFinite(waveHeightSquared) ? Mathf.Sqrt(waveHeightSquared) : 0f;
+        Shader.SetGlobalFloat(WaveHeightScaleId, Mathf.Max(MinimumWaveHeightScale, waveHeight));
+        sharedGlobalsOwner = this;
 
         changed |= BindVector(TilingId, tiling, ref appliedTiling);
         changed |= BindVector(TexelOffsetId, texelOffset, ref appliedTexelOffset);
         return BindVector(WeightId, weights, ref appliedWeights) || changed;
+    }
+
+    private static Vector4 GetWindDirection(InitialSpectrumGenerator mainBand)
+    {
+        if (mainBand == null)
+            return new Vector4(1f, 0f, 0f, 0f);
+
+        var wind = mainBand.primaryWind;
+        float degrees = mainBand.useWindSpectrum ? wind.directionDegrees : mainBand.directionDegrees;
+        float radians = float.IsFinite(degrees) ? degrees * Mathf.Deg2Rad : 0f;
+        float speed = float.IsFinite(wind.windSpeed) ? wind.windSpeed : 0f;
+        return new Vector4(Mathf.Cos(radians), Mathf.Sin(radians), speed, 0f);
+    }
+
+    private static float EvaluateWaveHeightSquared(InitialSpectrumGenerator band, float weight)
+    {
+        float gravity = Mathf.Clamp(band.gravity, 0.001f, 100f);
+        Vector4 primaryShape = band.useWindSpectrum
+            ? band.primaryWind.Shape(gravity)
+            : new Vector4(band.scale, band.alpha, band.peakOmega, band.gamma);
+        float primaryHeight = EstimateSpectrumHeight(primaryShape, gravity) * weight;
+        float secondaryHeight = band.secondaryWind.scale > 0f
+            ? EstimateSpectrumHeight(band.secondaryWind.Shape(gravity), gravity) * weight
+            : 0f;
+
+        // 独立方向谱与波段按方差叠加，最终再转回高度量纲。
+        return primaryHeight * primaryHeight + secondaryHeight * secondaryHeight;
+    }
+
+    private static float EstimateSpectrumHeight(Vector4 shape, float gravity)
+    {
+        return shape.x * Mathf.Sqrt(shape.y) * gravity / (shape.z * shape.z);
     }
 
     /// <summary>
@@ -331,6 +389,16 @@ public sealed class FFTOceanSurface : MonoBehaviour
     private void OnDisable()
     {
         RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+        if (sharedGlobalsOwner == this)
+        {
+            Shader.SetGlobalFloat(SimulationTimeId, 0f);
+            Shader.SetGlobalVector(WindDirectionId, GetWindDirection(null));
+            Shader.SetGlobalTexture(MainDisplacementId, Texture2D.blackTexture);
+            Shader.SetGlobalVector(MainWaveParamsId, Vector4.zero);
+            Shader.SetGlobalFloat(WaveHeightScaleId, MinimumWaveHeightScale);
+            sharedGlobalsOwner = null;
+        }
+
         ReleaseMesh();
         System.Array.Clear(boundDisplacements, 0, boundDisplacements.Length);
         System.Array.Clear(boundSlopes, 0, boundSlopes.Length);

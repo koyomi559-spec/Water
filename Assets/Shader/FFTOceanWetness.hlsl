@@ -57,16 +57,16 @@ float SampleOceanWetnessNoise(float3 position)
     return lerp(rows.x, rows.y, f.y);
 }
 
-half EvaluateOceanWetnessMask(float3 positionWS, OceanWetnessParams wetness)
+half EvaluateOceanWetnessMask(float3 positionWS, OceanWetnessParams wetness, float4 globalParams)
 {
-    float waterLevel = _OceanWetnessGlobalParams.x + _OceanWetnessGlobalParams.y;
+    float waterLevel = globalParams.x + globalParams.y;
     float heightAboveWater = positionWS.y - waterLevel;
     float mask = 1.0;
     UNITY_BRANCH
     if (heightAboveWater > 0.0)
     {
-        float scale = _OceanWetnessGlobalParams.z > 0.0 ? _OceanWetnessGlobalParams.z : 1.0;
-        float rain = saturate(_OceanWetnessGlobalParams.w * scale);
+        float scale = globalParams.z > 0.0 ? globalParams.z : 1.0;
+        float rain = saturate(globalParams.w * scale);
         float bandHeight = max(0.0, wetness.wetnessHeight) * scale;
         float splashHeight = max(0.0, wetness.splashHeight) * scale;
         mask = rain;
@@ -88,10 +88,10 @@ half EvaluateOceanWetnessMask(float3 positionWS, OceanWetnessParams wetness)
 }
 
 OceanWetnessResult ApplyOceanWetness(float3 positionWS, float3 normalWS, half3 baseAlbedo,
-    half baseSmoothness, OceanWetnessParams wetness)
+    half baseSmoothness, OceanWetnessParams wetness, float4 globalParams)
 {
     OceanWetnessResult result;
-    result.wetnessMask = EvaluateOceanWetnessMask(positionWS, wetness);
+    result.wetnessMask = EvaluateOceanWetnessMask(positionWS, wetness, globalParams);
     half luminance = dot(baseAlbedo, half3(0.2126h, 0.7152h, 0.0722h));
     half3 wetAlbedo = max(0.0h, lerp(luminance.xxx, baseAlbedo, 1.18h)) * saturate(wetness.wetDarkening);
     result.albedo = lerp(baseAlbedo, wetAlbedo, result.wetnessMask);

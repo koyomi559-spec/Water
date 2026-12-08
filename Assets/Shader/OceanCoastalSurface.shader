@@ -117,7 +117,9 @@ Shader "Water/Coastal Surface"
 
                 OceanWetnessParams wetness = CreateDefaultOceanWetnessParams(_WetnessHeight, _SplashHeight,
                     _WetDarkening, _WetSmoothness, _WetStreakStrength);
-                OceanWetnessResult wetSurface = ApplyOceanWetness(input.positionWS, normalWS, albedo, _Smoothness, wetness);
+                // The existing coastal pass uses neutral weather inputs until the E12 integration.
+                OceanWetnessResult wetSurface = ApplyOceanWetness(input.positionWS, normalWS, albedo,
+                    _Smoothness, wetness, float4(0.0, 0.0, 0.0, 0.0));
 
                 InputData inputData = (InputData)0;
                 inputData.positionWS = input.positionWS;

@@ -132,6 +132,7 @@ Shader "Water/FFT Ocean"
             #pragma shader_feature_local_fragment _OCEAN_CLOUD_SHADOW
             #define _SURFACE_TYPE_TRANSPARENT 1
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/GlobalSamplers.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #if defined(_OCEAN_REFRACTION)
@@ -159,15 +160,11 @@ Shader "Water/FFT Ocean"
             #endif
 
             #if defined(_OCEAN_PLANAR_REFLECTION)
-            TEXTURE2D(_PlanarReflectionTex);
-            SAMPLER(sampler_PlanarReflectionTex);
             TEXTURE2D(_OceanPlanarReflectionTex);
-            SAMPLER(sampler_OceanPlanarReflectionTex);
             #endif
 
             #if defined(_OCEAN_CLOUD_SHADOW)
             TEXTURE2D(_OceanCloudShadowMap);
-            SAMPLER(sampler_OceanCloudShadowMap);
             float4x4 _OceanCloudShadowMatrix;
             float4 _OceanCloudShadowParams;
             #endif
@@ -543,7 +540,7 @@ Shader "Water/FFT Ocean"
                     float edgeFade = smoothstep(0.0, edgeMargin, min(edgeDist.x, edgeDist.y));
                     float roughFade = 1.0 - smoothstep(0.08, max(0.15, _PlanarReflectionRoughnessFade), roughness);
                     float2 planarUV = clamp(rawPlanarUV, 0.001, 0.999);
-                    half3 planarColor = SAMPLE_TEXTURE2D(_OceanPlanarReflectionTex, sampler_OceanPlanarReflectionTex, planarUV).rgb;
+                    half3 planarColor = SAMPLE_TEXTURE2D(_OceanPlanarReflectionTex, sampler_LinearClamp, planarUV).rgb;
                     half blend = active * saturate((half)_PlanarReflectionBlend) * (half)(edgeFade * roughFade);
                     result = half4(planarColor, blend);
                 }
@@ -594,7 +591,7 @@ Shader "Water/FFT Ocean"
                             uv.y = 1.0 - uv.y;
             #endif
                             half transmittance =
-                                SAMPLE_TEXTURE2D_LOD(_OceanCloudShadowMap, sampler_OceanCloudShadowMap, uv, 0).r;
+                                SAMPLE_TEXTURE2D_LOD(_OceanCloudShadowMap, sampler_LinearClamp, uv, 0).r;
                             cloudTransmittance = lerp(1.0h, transmittance, saturate((half)_OceanCloudShadowParams.x));
                         }
                     }

@@ -75,6 +75,7 @@ namespace Water.Ocean
         private static readonly int CloudWindOffsetId = Shader.PropertyToID("_OceanCloudWindOffset");
         private static readonly int CloudLightColorId = Shader.PropertyToID("_OceanCloudLightColor");
         private static readonly int CloudShadowColorId = Shader.PropertyToID("_OceanCloudShadowColor");
+        private static readonly int WetnessGlobalParamsId = Shader.PropertyToID("_OceanWetnessGlobalParams");
 
         private double cloudTime;
         private MeshRenderer runtimeMaterialRenderer;
@@ -231,6 +232,13 @@ namespace Water.Ocean
                 settings.cloudShadowStrength, settings.cloudSilverLining));
             Shader.SetGlobalColor(CloudLightColorId, WithAlpha(settings.cloudLightColor, settings.cloudMultiScatter));
             Shader.SetGlobalColor(CloudShadowColorId, WithAlpha(settings.cloudShadowColor, settings.cloudPhaseG));
+            Shader.SetGlobalVector(WetnessGlobalParamsId, activeProfile switch
+            {
+                BuiltInOceanProfile.GoldenCinematic => new Vector4(0f, 0.28f, 1f, 0f),
+                BuiltInOceanProfile.CrystalShallows => new Vector4(0f, 0.14f, 0.85f, 0f),
+                BuiltInOceanProfile.NordicStorm => new Vector4(0f, 0.55f, 1.35f, 0.85f),
+                _ => Vector4.zero
+            });
             ApplyWindOffset(settings);
         }
 
@@ -244,6 +252,7 @@ namespace Water.Ocean
         {
             Shader.SetGlobalFloat(AtmosphereWeightId, 0f);
             Shader.SetGlobalVector(CloudParams0Id, Vector4.zero);
+            Shader.SetGlobalVector(WetnessGlobalParamsId, Vector4.zero);
         }
 
         private static Color WithAlpha(Color color, float alpha)

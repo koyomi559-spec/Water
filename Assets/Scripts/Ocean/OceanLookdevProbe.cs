@@ -43,6 +43,22 @@ namespace Water.Ocean
             surface.RefreshSurfaceNow(cameraOverride);
 
             var scene = surface.gameObject.scene;
+            if (targetTimeSeconds >= 0d && targetTimeSeconds <= float.MaxValue)
+            {
+                Shader.SetGlobalFloat(FFTOceanSurface.SimulationTimeId, (float)targetTimeSeconds);
+                if (scene.IsValid() && scene.isLoaded)
+                {
+                    foreach (GameObject root in scene.GetRootGameObjects())
+                    {
+                        foreach (var atmosphere in root.GetComponentsInChildren<OceanAtmosphereController>())
+                        {
+                            if (atmosphere.isActiveAndEnabled)
+                                atmosphere.SetCloudTime(targetTimeSeconds);
+                        }
+                    }
+                }
+            }
+
             foreach (var buoyancy in Object.FindObjectsOfType<OceanBuoyancy>())
             {
                 if (buoyancy.gameObject.scene == scene && buoyancy.isActiveAndEnabled)
