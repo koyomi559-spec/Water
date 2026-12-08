@@ -42,6 +42,10 @@ Shader "Water/FFT Ocean"
         _CapillaryTiling ("Capillary Tiling", Range(0.5, 12)) = 3.2
         _CapillarySpeed ("Capillary Flow Speed", Range(0, 2)) = 0.45
         _CapillaryDistance ("Capillary Fade Distance", Float) = 55
+        _CapillaryCatsPawStrength ("Capillary Cat's Paw Contrast", Range(0, 1)) = 0.35
+        _CapillaryCatsPawScale ("Capillary Cat's Paw Scale (m)", Range(5, 80)) = 24.0
+        _CapillaryTroughDamp ("Capillary Trough Leeward Damp", Range(0, 1)) = 0.55
+        _CapillaryFoamDamp ("Capillary Foam Viscosity Damp", Range(0, 1)) = 0.85
 
         // ==================== 泡沫与距离衰减 ====================
         _FoamOpacity ("Whitecap Strength", Range(0, 2)) = 0.72               // 波峰 Jacobian 白沫不透明度缩放
@@ -65,6 +69,7 @@ Shader "Water/FFT Ocean"
 
         [Toggle(_OCEAN_REFRACTION)] _UseRefraction ("Enable Shallow Refraction", Float) = 0
         _RefractionStrength ("Refraction Distortion", Range(0, 0.15)) = 0.035
+        _RefractionCapillaryScale ("Refraction Capillary Scale", Range(0, 1)) = 0.15
         _RefractionDepthScale ("Refraction Clarity Depth (m)", Range(0.2, 20)) = 4.5
         _RefractionAbsorption ("Depth Absorption (RGB)", Color) = (0.42, 0.16, 0.08, 1)
 
@@ -83,6 +88,7 @@ Shader "Water/FFT Ocean"
         _PlanarReflectionTex ("Planar Reflection Texture", 2D) = "black" {}
         _PlanarReflectionBlend ("Planar Reflection Blend", Range(0, 1)) = 1.0
         _PlanarReflectionDistortion ("Planar Reflection Distortion", Range(0, 0.2)) = 0.04
+        _PlanarCapillaryScale ("Planar Reflection Capillary Scale", Range(0, 1)) = 0.4
         _PlanarReflectionRoughnessFade ("Planar Roughness Fade", Range(0.1, 1)) = 0.52
         _PlanarReflectionEdgeFade ("Planar Screen Edge Fade", Range(0.01, 0.25)) = 0.08
         [Toggle(_OCEAN_CLOUD_SHADOW)] _UseCloudShadow ("Enable Cloud Shadow", Float) = 0
@@ -155,6 +161,11 @@ Shader "Water/FFT Ocean"
             TEXTURE2D(_OceanSlope2);
             TEXTURE2D(_OceanSlope3);
 
+            TEXTURE2D_ARRAY(_OceanCapillaryArray);
+            SAMPLER(sampler_OceanCapillaryArray);
+            float4 _OceanCapillaryArrayParams; // x = active, y = invPatchLength, z = invLoopPeriod, w = sliceCount
+            float4 _OceanWindDirection; // xy = unit wind XZ, z = windSpeed (m/s), w = gust
+
             #if defined(_OCEAN_FOAM_DETAIL)
             TEXTURE2D(_FoamDetailTex);
             SAMPLER(sampler_FoamDetailTex);
@@ -198,6 +209,8 @@ Shader "Water/FFT Ocean"
                 float _FoamCapThreshold, _SunAtmosphereGlow;
                 float _SparkleStrength, _SparkleRoughness;
                 float _CapillaryNormalStrength, _CapillaryTiling, _CapillarySpeed, _CapillaryDistance;
+                float _CapillaryCatsPawStrength, _CapillaryCatsPawScale, _CapillaryTroughDamp, _CapillaryFoamDamp;
+                float _RefractionCapillaryScale, _PlanarCapillaryScale;
                 float _TroughAOStrength, _TroughAODepth, _DebugSubMode;
             CBUFFER_END
 
@@ -349,48 +362,145 @@ Shader "Water/FFT Ocean"
                 return frac((hash.x + hash.y) * hash.z);
             }
 
-            float2 CapillaryNoiseGradient(float2 uv)
+            float4 CapillaryCellCorners(float2 cell)
             {
-                float2 cell = floor(uv);
-                float2 f = frac(uv);
-                float2 blend = f * f * (3.0 - 2.0 * f);
-                float2 derivative = 6.0 * f * (1.0 - f);
-                float a = HashCapillaryCell(cell);
-                float b = HashCapillaryCell(cell + float2(1.0, 0.0));
-                float c = HashCapillaryCell(cell + float2(0.0, 1.0));
-                float d = HashCapillaryCell(cell + 1.0);
-                // 对平滑双线性值噪声求解析偏导。
-                return derivative * float2(lerp(b - a, d - c, blend.y), lerp(c - a, d - b, blend.x));
+                return float4(HashCapillaryCell(cell), HashCapillaryCell(cell + float2(1.0, 0.0)),
+                    HashCapillaryCell(cell + float2(0.0, 1.0)), HashCapillaryCell(cell + 1.0));
             }
 
-            float2 EvaluateCapillarySlope(float2 worldXZ, float distanceWS, float existingSlopeVariance,
-                out float capVariance)
+            float CapillaryValueNoise(float2 uv)
             {
-                float2 capSlope = 0.0;
-                capVariance = 0.0;
-                UNITY_BRANCH
-                if (_CapillaryNormalStrength > 0.0001)
-                {
-                    float2 wind = _FoamWindDirection.xy;
-                    wind *= rsqrt(max(dot(wind, wind), 1e-6));
-                    float2 drift = wind * (_Time.y * _CapillarySpeed);
-                    float scaleA = _CapillaryTiling;
-                    float scaleB = _CapillaryTiling * 2.15;
-                    // 旋转第二层的采样坐标 37°，再用转置矩阵将梯度转回世界 XZ。
-                    const float2x2 rotation = float2x2(0.798636, -0.601815, 0.601815, 0.798636);
-                    float2 slopeA = CapillaryNoiseGradient((worldXZ - drift) * scaleA);
-                    float2 uvB = mul(rotation, (worldXZ - drift * 0.6) * scaleB) + float2(17.3, 29.1);
-                    float2 slopeB = mul(CapillaryNoiseGradient(uvB), rotation);
-                    // 两层振幅以坡度为单位，调整平铺频率时保持微法线强度。
-                    capSlope = slopeA * 0.45 + slopeB * 0.25;
+                float2 f = frac(uv);
+                float2 blend = f * f * (3.0 - 2.0 * f);
+                float4 corner = CapillaryCellCorners(floor(uv));
+                return lerp(lerp(corner.x, corner.y, blend.x), lerp(corner.z, corner.w, blend.x), blend.y);
+            }
 
-                    float capFade = exp(-distanceWS / max(1.0, min(_CapillaryDistance, _DetailDistance)));
-                    float leanDamp = rcp(1.0 + existingSlopeVariance * 2.5);
-                    capSlope *= _CapillaryNormalStrength * capFade * leanDamp;
-                    capVariance = (1.0 - capFade * capFade)
-                        * (_CapillaryNormalStrength * _CapillaryNormalStrength * 0.08);
+            float2 CapillaryNoiseGradient(float2 uv)
+            {
+                float2 f = frac(uv);
+                float2 blend = f * f * f * (f * (6.0 * f - 15.0) + 10.0);
+                float2 derivative = 30.0 * f * f * (1.0 - f) * (1.0 - f);
+                float4 corner = CapillaryCellCorners(floor(uv));
+                return derivative * float2(lerp(corner.y - corner.x, corner.w - corner.z, blend.y),
+                    lerp(corner.z - corner.x, corner.w - corner.y, blend.x));
+            }
+
+            struct CapillaryDetail
+            {
+                float2 slope;
+                float variance;
+                float catsPaw;
+                float dampedFade;
+            };
+
+            float3 SampleCapillaryFrames(float2 uv, float2 uvDx, float2 uvDy, float cyclePhase)
+            {
+                float sliceCount = _OceanCapillaryArrayParams.w;
+                float frame = cyclePhase * sliceCount;
+                float first = floor(frame);
+                float second = first + 1.0 < sliceCount ? first + 1.0 : 0.0;
+                // Explicit gradients preserve anisotropic filtering inside the distance branches.
+                float3 a = SAMPLE_TEXTURE2D_ARRAY_GRAD(_OceanCapillaryArray, sampler_OceanCapillaryArray,
+                    uv, first, uvDx, uvDy).rgb;
+                float3 b = SAMPLE_TEXTURE2D_ARRAY_GRAD(_OceanCapillaryArray, sampler_OceanCapillaryArray,
+                    uv, second, uvDx, uvDy).rgb;
+                return lerp(a, b, frac(frame));
+            }
+
+            void EvaluateCapillaryDetail(float2 worldXZ, float distanceWS, float waveHeight,
+                float finalFoam, float existingSlopeVariance, out CapillaryDetail detail)
+            {
+                detail.slope = 0.0;
+                detail.variance = 0.0;
+                detail.catsPaw = 0.0;
+                detail.dampedFade = 0.0;
+                float2 worldDx = ddx(worldXZ);
+                float2 worldDy = ddy(worldXZ);
+                float fadeDistance = max(1.0, min(_CapillaryDistance, _DetailDistance));
+                float capFade = exp(-distanceWS / fadeDistance);
+                UNITY_BRANCH
+                if (capFade < 0.01 || _CapillaryNormalStrength <= 0.0001)
+                    return;
+
+                float2 wind = _OceanWindDirection.xy;
+                if (dot(wind, wind) <= 1e-4)
+                    wind = _FoamWindDirection.xy;
+                float windLengthSquared = dot(wind, wind);
+                wind = windLengthSquared > 1e-4 ? wind * rsqrt(max(windLengthSquared, 1e-4)) : float2(1.0, 0.0);
+                float2x2 worldToWind = float2x2(wind.x, wind.y, -wind.y, wind.x);
+                const float2x2 rotation = float2x2(0.798636, -0.601815, 0.601815, 0.798636);
+                float2 windPosition = mul(worldToWind, worldXZ);
+                float2 windDx = mul(worldToWind, worldDx);
+                float2 windDy = mul(worldToWind, worldDy);
+                float simTime = GetCoastalSimulationTime();
+                float windRate = _OceanWindDirection.z > 0.5
+                    ? clamp(sqrt(_OceanWindDirection.z / 10.0), 0.7, 1.45) : 1.0;
+
+                float2 catsPawUV = windPosition * float2(1.0, 2.8) / max(5.0, _CapillaryCatsPawScale);
+                catsPawUV.x -= simTime * 0.085 * windRate;
+                float gustPattern = 0.7 * CapillaryValueNoise(catsPawUV)
+                    + 0.3 * CapillaryValueNoise(catsPawUV * 1.61 + float2(13.7, 7.1));
+                float gustContrast =
+                    saturate(_CapillaryCatsPawStrength * (1.0 + 0.5 * saturate(_OceanWindDirection.w)));
+                detail.catsPaw = lerp(1.0, smoothstep(0.2, 0.8, gustPattern), gustContrast);
+                float troughDamp = 1.0 - _CapillaryTroughDamp * smoothstep(0.0, max(0.5, _TroughAODepth * 0.5), -waveHeight);
+                float foamDamp = 1.0 - _CapillaryFoamDamp * saturate(finalFoam);
+                float leanDamp = rcp(1.0 + existingSlopeVariance * 2.5);
+                detail.dampedFade = capFade * troughDamp * foamDamp * leanDamp;
+                float totalScale = _CapillaryNormalStrength * detail.catsPaw * detail.dampedFade;
+                float2 slope;
+                float variance;
+
+                UNITY_BRANCH
+                if (_OceanCapillaryArrayParams.x > 0.5)
+                {
+                    float tilingMult = _CapillaryTiling / 3.2;
+                    float scaleA = tilingMult * _OceanCapillaryArrayParams.y;
+                    float cyclePhase = frac(
+                        simTime * (_CapillarySpeed / 0.45) * windRate * _OceanCapillaryArrayParams.z);
+                    float3 layerA = SampleCapillaryFrames(windPosition * scaleA + (0.5 / 128.0),
+                        windDx * scaleA, windDy * scaleA, cyclePhase);
+                    slope = layerA.rg;
+                    variance = max(0.0, layerA.b - dot(layerA.rg, layerA.rg));
+
+                    float layerBFade = 1.0 - smoothstep(0.15, 0.65, distanceWS / fadeDistance);
+                    UNITY_BRANCH
+                    if (layerBFade > 0.05)
+                    {
+                        float scaleB = scaleA * 2.37;
+                        float3 layerB = SampleCapillaryFrames(mul(rotation, windPosition) * scaleB + (0.5 / 128.0),
+                            mul(rotation, windDx) * scaleB, mul(rotation, windDy) * scaleB, frac(cyclePhase + 0.5));
+                        // The remap makes the contribution zero at the sampling cutoff.
+                        float weightB = 0.55 * ((layerBFade - 0.05) / 0.95);
+                        slope += mul(layerB.rg, rotation) * weightB;
+                        variance += weightB * weightB * max(0.0, layerB.b - dot(layerB.rg, layerB.rg));
+                    }
+                    const float kCapillaryArrayGain = 3.2;
+                    slope *= kCapillaryArrayGain;
+                    variance *= kCapillaryArrayGain * kCapillaryArrayGain;
                 }
-                return capSlope;
+                else
+                {
+                    float drift = simTime * _CapillarySpeed * windRate;
+                    float scaleA = _CapillaryTiling;
+                    float scaleB = scaleA * 2.15;
+                    float2 uvA = (windPosition - float2(drift, 0.0)) * scaleA;
+                    float2 uvB = mul(rotation, windPosition - float2(drift * 0.6, 0.0)) * scaleB + float2(17.3, 29.1);
+                    float footprint = max(length(worldDx), length(worldDy));
+                    float filterA = 1.0 - smoothstep(0.25, 1.0, footprint * scaleA);
+                    float filterB = 1.0 - smoothstep(0.25, 1.0, footprint * scaleB);
+                    const float weightA = 0.45;
+                    const float weightB = 0.25;
+                    slope = CapillaryNoiseGradient(uvA) * (filterA * weightA)
+                        + mul(CapillaryNoiseGradient(uvB), rotation) * (filterB * weightB);
+                    // Approximate the mean squared gradient of unit quintic value noise.
+                    variance = 0.37 * (weightA * weightA * (1.0 - filterA * filterA)
+                        + weightB * weightB * (1.0 - filterB * filterB));
+                }
+
+                detail.slope = mul(slope, worldToWind) * totalScale;
+                detail.variance = variance * totalScale * totalScale;
             }
 
             float2 EvaluateRainRippleSlope(float2 worldXZ, float distanceWS)
@@ -566,7 +676,7 @@ Shader "Water/FFT Ocean"
             }
 
             // 计算水面环境反射：将程序化天空渐变（含太阳大气散射）与 URP 反射探针（GlossyEnvironmentReflection）融合。
-            half3 EvaluateOceanReflection(float3 normal, float3 view, float3 positionWS,
+            half3 EvaluateOceanReflection(float3 normal, float3 planarNormal, float3 view, float3 positionWS,
                 float2 screenUV, float roughness, float roughnessRoot, OceanAtmosphere atmosphere, Light sun)
             {
                 float3 reflected = reflect(-view, normal);
@@ -581,7 +691,7 @@ Shader "Water/FFT Ocean"
                 half3 probe = GlossyEnvironmentReflection(reflected, positionWS, roughnessRoot, 1.0h, screenUV) * probeGate;
                 half3 reflection = lerp(sky, probe, saturate((half)_SkyProbeBlend));
             #if defined(_OCEAN_PLANAR_REFLECTION)
-                half4 planar = SamplePlanarReflection(normal, view, screenUV, roughness);
+                half4 planar = SamplePlanarReflection(planarNormal, view, screenUV, roughness);
                 reflection = lerp(reflection, planar.rgb, planar.a);
             #endif
                 return reflection * _ReflectionStrength;
@@ -720,7 +830,7 @@ Shader "Water/FFT Ocean"
 
             // 综合计算单像素的受光水体颜色与白沫合成：
             // 能量守恒组合 (1 - F) * 水下颜色 + F * 环境反射 + 太阳 Beckmann/Smith 高光，最后叠受光泡沫。
-            float3 EvaluateLitWater(Varyings input, float2 screenUV, float3 normal, float3 view, float foam,
+            float3 EvaluateLitWater(Varyings input, float2 screenUV, float3 normal, float3 planarNormal, float3 view, float foam,
                 float contactFoam, float distanceWS,
             #if defined(_OCEAN_REFRACTION)
                 float3 refractedColor, half3 transmittance, half3 causticsRGB,
@@ -774,7 +884,7 @@ Shader "Water/FFT Ocean"
             #else
                 float troughAO = EvaluateTroughAO(input.waveHeight, normal, foam);
                 scatter += ambientBody * troughAO;
-                float3 environment = EvaluateOceanReflection(normal, view, input.positionWS, screenUV,
+                float3 environment = EvaluateOceanReflection(normal, planarNormal, view, input.positionWS, screenUV,
                     roughness, roughnessRoot, atmosphere, sun) * troughAO;
 
             #if defined(_OCEAN_REFRACTION)
@@ -861,12 +971,30 @@ Shader "Water/FFT Ocean"
                 float rawSceneDeviceDepth = SampleSceneDepth(screenUV);
                 float sceneDepth = LinearEyeDepth(rawSceneDeviceDepth, _ZBufferParams);
                 float depthGap = sceneDepth - input.viewDepth;
+                float contactContribution = EvaluateContactFoam(sceneDepth, depthGap,
+            #if defined(_OCEAN_FOAM_DETAIL)
+                    foamPattern, softness,
+            #endif
+                    surface);
+                // Contact keeps its original breakup; wave/breaker foam was already damped and eroded above.
+                float finalFoam = saturate(surface.foam + contactContribution);
+                float2 macroSlope = surface.slope;
+                CapillaryDetail capillary;
+                EvaluateCapillaryDetail(input.restPosition, distanceWS,
+                    input.waveHeight, finalFoam, surface.slopeVariance, capillary);
+                surface.slope = macroSlope + capillary.slope;
+                surface.slopeVariance += capillary.variance;
+                // 由坡度 (∂H/∂x, ∂H/∂z) 重建单位世界法线 (-sx, 1, -sz)
+                float3 normal = normalize(float3(-surface.slope.x, 1.0, -surface.slope.y));
+                float2 planarSlope = macroSlope + capillary.slope * _PlanarCapillaryScale;
+                float3 planarNormal = normalize(float3(-planarSlope.x, 1.0, -planarSlope.y));
             #if defined(_OCEAN_REFRACTION) || defined(_DEBUG_MODE_REFRACTIONDEPTH)
                 bool rawValidDepth = (depthGap > 0.002) && (sceneDepth < 0.999 * _ProjectionParams.z);
             #endif
             #if defined(_OCEAN_REFRACTION)
                 float rawWaterDepth = rawValidDepth ? depthGap : 0.0;
-                float2 refractOffset = surface.slope * (_RefractionStrength * saturate(rawWaterDepth / 1.5));
+                float2 refractSlope = macroSlope + capillary.slope * _RefractionCapillaryScale;
+                float2 refractOffset = refractSlope * (_RefractionStrength * saturate(rawWaterDepth / 1.5));
                 float2 refractedUV = saturate(screenUV + refractOffset);
                 float refractedDeviceDepth = SampleSceneDepth(refractedUV);
                 float refractedSceneDepth = LinearEyeDepth(refractedDeviceDepth, _ZBufferParams);
@@ -905,24 +1033,13 @@ Shader "Water/FFT Ocean"
                     * (validMask * skyBorderMask);
                 float3 refractedColor = SampleSceneColor(safeUV);
             #endif
-                float contactContribution = EvaluateContactFoam(sceneDepth, depthGap,
-            #if defined(_OCEAN_FOAM_DETAIL)
-                    foamPattern, softness,
-            #endif
-                    surface);
-                // Contact keeps its original breakup; wave/breaker foam was already damped and eroded above.
-                float finalFoam = saturate(surface.foam + contactContribution);
-                float2 macroSlope = surface.slope;
-                float capVariance;
-                float2 capSlope = EvaluateCapillarySlope(input.restPosition, distanceWS, surface.slopeVariance, capVariance);
-                surface.slope += capSlope;
-                surface.slopeVariance += capVariance;
-                // 由坡度 (∂H/∂x, ∂H/∂z) 重建单位世界法线 (-sx, 1, -sz)
-                float3 normal = normalize(float3(-surface.slope.x, 1.0, -surface.slope.y));
             #if defined(_DEBUG_MODE_WORLDNORMAL)
                 UNITY_BRANCH
                 if (_DebugSubMode >= 0.5 && _DebugSubMode < 1.5)
-                    return half4(saturate(capSlope * 3.0 + 0.5), 1.0, 1.0);
+                    return half4(saturate(capillary.slope * 3.0 + 0.5), 1.0, 1.0);
+                UNITY_BRANCH
+                if (_DebugSubMode >= 1.5 && _DebugSubMode < 2.5)
+                    return half4(saturate(capillary.catsPaw), saturate(capillary.dampedFade), saturate(capillary.variance * 12.0), 1.0);
                 return half4(normal * 0.5 + 0.5, 1.0);
             #elif defined(_DEBUG_MODE_SLOPEVARIANCE)
                 return half4(saturate(surface.slopeVariance * 4.0).xxx, 1.0);
@@ -960,7 +1077,7 @@ Shader "Water/FFT Ocean"
             #if defined(_OCEAN_PLANAR_REFLECTION)
                     float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
                     float roughness = sqrt(EvaluateRoughnessSquared(finalFoam, surface.slopeVariance));
-                    half4 planar = SamplePlanarReflection(normal, view, screenUV, roughness);
+                    half4 planar = SamplePlanarReflection(planarNormal, view, screenUV, roughness);
                     return half4(planar.rgb * planar.a, 1.0);
             #else
                     return half4(0.0, 0.03, 0.10, 1.0);
@@ -992,7 +1109,7 @@ Shader "Water/FFT Ocean"
             #endif
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
-                float3 water = EvaluateLitWater(input, screenUV, normal, view, finalFoam, contactContribution, distanceWS,
+                float3 water = EvaluateLitWater(input, screenUV, normal, planarNormal, view, finalFoam, contactContribution, distanceWS,
             #if defined(_OCEAN_REFRACTION)
                     refractedColor, transmittance, causticsRGB,
             #endif

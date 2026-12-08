@@ -20,10 +20,10 @@ RenderSettings:
   m_FogDensity: 0.01
   m_LinearFogStart: 0
   m_LinearFogEnd: 300
-  m_AmbientSkyColor: {r: 0.36, g: 0.49, b: 0.74, a: 1}
-  m_AmbientEquatorColor: {r: 0.44, g: 0.34, b: 0.3, a: 1}
-  m_AmbientGroundColor: {r: 0.16, g: 0.18, b: 0.26, a: 1}
-  m_AmbientIntensity: 0.62
+  m_AmbientSkyColor: {r: 0.49, g: 0.67, b: 0.85, a: 1}
+  m_AmbientEquatorColor: {r: 0.48, g: 0.6, b: 0.62, a: 1}
+  m_AmbientGroundColor: {r: 0.23, g: 0.25, b: 0.24, a: 1}
+  m_AmbientIntensity: 0.74
   m_AmbientMode: 1
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
   m_SkyboxMaterial: {fileID: 2100000, guid: d43cbefb8c7e40b4a257df69726120ae, type: 2}
@@ -35,7 +35,7 @@ RenderSettings:
   m_DefaultReflectionMode: 0
   m_DefaultReflectionResolution: 128
   m_ReflectionBounces: 1
-  m_ReflectionIntensity: 0.62
+  m_ReflectionIntensity: 0.74
   m_CustomReflection: {fileID: 0}
   m_Sun: {fileID: 203844588}
   m_UseRadianceAmbientProbe: 0
@@ -291,8 +291,8 @@ Light:
   serializedVersion: 10
   m_Type: 1
   m_Shape: 0
-  m_Color: {r: 1, g: 0.78, b: 0.52, a: 1}
-  m_Intensity: 2.25
+  m_Color: {r: 1, g: 0.96, b: 0.9, a: 1}
+  m_Intensity: 2.15
   m_Range: 10
   m_SpotAngle: 30
   m_InnerSpotAngle: 21.80208
@@ -350,7 +350,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 203844586}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.009102358, y: 0.98814785, z: -0.06476663, w: 0.13887513}
+  m_LocalRotation: {x: 0.06668272, y: 0.93270814, z: -0.26744977, w: 0.23255028}
   m_LocalPosition: {x: 0, y: 3, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -374,6 +374,7 @@ GameObject:
   - component: {fileID: 247083891}
   - component: {fileID: 247083892}
   - component: {fileID: 247083893}
+  - component: {fileID: 247083894}
   m_Layer: 4
   m_Name: FFTOcean
   m_TagString: Untagged
@@ -427,11 +428,11 @@ MonoBehaviour:
   useWindSpectrum: 1
   primaryWind:
     scale: 1
-    windSpeed: 13.5
-    fetch: 160000
+    windSpeed: 7.5
+    fetch: 45000
     directionDegrees: -108
     spreadBlend: 1
-    swell: 0.72
+    swell: 0.55
     gamma: 3.3
     shortWavesFade: 0.2
   secondaryWind:
@@ -446,10 +447,10 @@ MonoBehaviour:
   bandBlend: 0.16
   filterOceanMaps: 1
   waveSharpness: {x: 1.12, y: 1.12}
-  foamBias: 0.56
+  foamBias: 0.48
   foamPower: 2
-  foamAdd: 0.14
-  foamDecayRate: 0.06
+  foamAdd: 0.08
+  foamDecayRate: 0.075
   packedSpectrum: {fileID: 0}
   displacementAndFoam: {fileID: 0}
   slopeAndJacobian: {fileID: 0}
@@ -522,7 +523,7 @@ MonoBehaviour:
   - {fileID: 247083890}
   - {fileID: 247083891}
   - {fileID: 247083892}
-  bandWeights: {x: 1.1, y: 0.92, z: 0.72, w: 0.58}
+  bandWeights: {x: 0.65, y: 0.7, z: 0.68, w: 0.62}
   spectrumPreset: {fileID: 0}
   rings: 192
   sectors: 256
@@ -558,11 +559,11 @@ MonoBehaviour:
   useWindSpectrum: 1
   primaryWind:
     scale: 1
-    windSpeed: 13.5
-    fetch: 160000
+    windSpeed: 7.5
+    fetch: 45000
     directionDegrees: -108
     spreadBlend: 1
-    swell: 0.72
+    swell: 0.55
     gamma: 3.3
     shortWavesFade: 0.2
   secondaryWind:
@@ -577,10 +578,10 @@ MonoBehaviour:
   bandBlend: 0.16
   filterOceanMaps: 1
   waveSharpness: {x: 1.05, y: 1.05}
-  foamBias: 0.58
+  foamBias: 0.5
   foamPower: 2
-  foamAdd: 0.1
-  foamDecayRate: 0.06
+  foamAdd: 0.06
+  foamDecayRate: 0.075
   packedSpectrum: {fileID: 0}
   displacementAndFoam: {fileID: 0}
   slopeAndJacobian: {fileID: 0}
@@ -616,11 +617,11 @@ MonoBehaviour:
   useWindSpectrum: 1
   primaryWind:
     scale: 1
-    windSpeed: 13.5
-    fetch: 160000
+    windSpeed: 7.5
+    fetch: 45000
     directionDegrees: -108
     spreadBlend: 1
-    swell: 0.72
+    swell: 0.55
     gamma: 3.3
     shortWavesFade: 0.2
   secondaryWind:
@@ -635,10 +636,10 @@ MonoBehaviour:
   bandBlend: 0.16
   filterOceanMaps: 1
   waveSharpness: {x: 0.8, y: 0.8}
-  foamBias: 0.6
+  foamBias: 0.52
   foamPower: 2
-  foamAdd: 0.05
-  foamDecayRate: 0.06
+  foamAdd: 0.03
+  foamDecayRate: 0.075
   packedSpectrum: {fileID: 0}
   displacementAndFoam: {fileID: 0}
   slopeAndJacobian: {fileID: 0}
@@ -674,11 +675,11 @@ MonoBehaviour:
   useWindSpectrum: 1
   primaryWind:
     scale: 1
-    windSpeed: 13.5
-    fetch: 160000
+    windSpeed: 7.5
+    fetch: 45000
     directionDegrees: -108
     spreadBlend: 1
-    swell: 0.72
+    swell: 0.55
     gamma: 3.3
     shortWavesFade: 0.2
   secondaryWind:
@@ -693,10 +694,10 @@ MonoBehaviour:
   bandBlend: 0.16
   filterOceanMaps: 1
   waveSharpness: {x: 0.63, y: 0.63}
-  foamBias: 0.6
+  foamBias: 0.54
   foamPower: 2
-  foamAdd: 0.03
-  foamDecayRate: 0.06
+  foamAdd: 0.02
+  foamDecayRate: 0.075
   packedSpectrum: {fileID: 0}
   displacementAndFoam: {fileID: 0}
   slopeAndJacobian: {fileID: 0}
@@ -724,9 +725,29 @@ MonoBehaviour:
   renderInSceneView: 1
   reflectionMask:
     serializedVersion: 2
-    m_Bits: 4294967279
+    m_Bits: 39
   excludedRenderers:
   - {fileID: 247083888}
+--- !u!114 &247083894
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 247083884}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 498e8a5976bf73244bd01bb8e5d8ccad, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  capillaryBakeCompute: {fileID: 7200000, guid: 987b668121cb0634f91fd291af6699b8,
+    type: 3}
+  enableCapillaryArray: 1
+  patchLength: 1.05
+  loopPeriod: 1.8
+  referenceWindSpeed: 10
+  slopeScale: 1
+  seed: 13371
 --- !u!1 &333037185
 GameObject:
   m_ObjectHideFlags: 0
@@ -1182,7 +1203,7 @@ ParticleSystem:
       serializedVersion: 2
       minMaxState: 0
       minColor: {r: 1, g: 1, b: 1, a: 1}
-      maxColor: {r: 1, g: 1, b: 1, a: 0.15}
+      maxColor: {r: 1, g: 1, b: 1, a: 0.08}
       maxGradient:
         serializedVersion: 2
         key0: {r: 1, g: 1, b: 1, a: 1}
@@ -1829,7 +1850,7 @@ ParticleSystem:
     rateOverTime:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 7.5
+      scalar: 2
       minScalar: 10
       maxCurve:
         serializedVersion: 2
@@ -2454,7 +2475,7 @@ ParticleSystem:
     x:
       serializedVersion: 2
       minMaxState: 0
-      scalar: -3.4
+      scalar: -1.4
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -2507,7 +2528,7 @@ ParticleSystem:
     y:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 0.16
+      scalar: 0.1
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -2560,7 +2581,7 @@ ParticleSystem:
     z:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 1.5
+      scalar: 0.6
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -6108,7 +6129,7 @@ MonoBehaviour:
   reefBreakSpray: {fileID: 861288920}
   crestSpindrift: {fileID: 2024910217}
   lowSeaMist: {fileID: 1062206775}
-  activeProfile: 0
+  activeProfile: 1
   reefSeed: 501
   crestSeed: 502
   mistSeed: 503
@@ -6504,7 +6525,7 @@ ParticleSystem:
       serializedVersion: 2
       minMaxState: 0
       minColor: {r: 1, g: 1, b: 1, a: 1}
-      maxColor: {r: 1, g: 1, b: 1, a: 0.042}
+      maxColor: {r: 1, g: 1, b: 1, a: 0.02}
       maxGradient:
         serializedVersion: 2
         key0: {r: 1, g: 1, b: 1, a: 1}
@@ -7151,7 +7172,7 @@ ParticleSystem:
     rateOverTime:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 2.2
+      scalar: 0.55
       minScalar: 10
       maxCurve:
         serializedVersion: 2
@@ -7776,7 +7797,7 @@ ParticleSystem:
     x:
       serializedVersion: 2
       minMaxState: 0
-      scalar: -3.4
+      scalar: -1.4
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -7829,7 +7850,7 @@ ParticleSystem:
     y:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 0.16
+      scalar: 0.1
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -7882,7 +7903,7 @@ ParticleSystem:
     z:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 1.5
+      scalar: 0.6
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -11287,7 +11308,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 61adc792ad52bc445b9b69d7a89d9de4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  activeProfile: 0
+  activeProfile: 1
   sunLight: {fileID: 203844588}
   oceanSurface: {fileID: 247083889}
   goldenCinematicPreset: {fileID: 11400000, guid: c405fe1231c959e46b1408543f6589df,
@@ -11979,7 +12000,7 @@ ParticleSystem:
       serializedVersion: 2
       minMaxState: 0
       minColor: {r: 1, g: 1, b: 1, a: 1}
-      maxColor: {r: 1, g: 1, b: 1, a: 0.15}
+      maxColor: {r: 1, g: 1, b: 1, a: 0.08}
       maxGradient:
         serializedVersion: 2
         key0: {r: 1, g: 1, b: 1, a: 1}
@@ -12626,7 +12647,7 @@ ParticleSystem:
     rateOverTime:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 4
+      scalar: 0.7
       minScalar: 10
       maxCurve:
         serializedVersion: 2
@@ -13251,7 +13272,7 @@ ParticleSystem:
     x:
       serializedVersion: 2
       minMaxState: 0
-      scalar: -3.4
+      scalar: -1.4
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -13304,7 +13325,7 @@ ParticleSystem:
     y:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 0.16
+      scalar: 0.1
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -13357,7 +13378,7 @@ ParticleSystem:
     z:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 1.5
+      scalar: 0.6
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -16710,7 +16731,7 @@ PrefabInstance:
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalPosition.y
-      value: -0.9818899
+      value: -0.90501714
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
@@ -16720,22 +16741,22 @@ PrefabInstance:
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.w
-      value: 0.9998673
+      value: 0.9998749
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.x
-      value: 0.009881503
+      value: 0.008695165
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.y
-      value: 0.011692274
+      value: 0.011692363
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.z
-      value: -0.00557424
+      value: -0.0061572064
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
@@ -16755,7 +16776,7 @@ PrefabInstance:
     - target: {fileID: 7524589032661120727, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_Intensity
-      value: 1.8652282
+      value: 0.3391324
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

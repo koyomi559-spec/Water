@@ -1,0 +1,201 @@
+#pragma kernel CS_InitCapillarySpectrum
+#pragma kernel CS_PackCapillaryConjugate
+#pragma kernel CS_UpdateCapillarySlice
+#pragma kernel CS_HorizontalIFFT128
+#pragma kernel CS_VerticalIFFT128
+#pragma kernel CS_WriteCapillarySlice
+
+static const uint kResolution = 128;
+static const float kTwoPi = 6.28318530718f;
+static const float kGravity = 9.81f;
+static const float kSurfaceTensionOverDensity = 7.4e-5f;
+
+float _PatchLength;
+float _LoopPeriod;
+float _ReferenceWindSpeed;
+float _SlopeScale;
+float _SliceTime;
+uint _Seed;
+uint _SliceCount;
+uint _SliceIndex;
+
+Texture2D<float4> _SpectrumIn;
+RWTexture2D<float4> _SpectrumOut;
+Texture2D<float> _DispersionIn;
+RWTexture2D<float> _DispersionOut;
+Texture2D<float4> _IfftInput;
+RWTexture2D<float4> _IfftOutput;
+RWTexture2DArray<float4> _CapillaryArrayOut;
+
+groupshared float4 ifftValues[2][128];
+
+uint Hash(uint value)
+{
+    value = (value ^ (value >> 16u)) * 0x7feb352du;
+    value = (value ^ (value >> 15u)) * 0x846ca68bu;
+    return value ^ (value >> 16u);
+}
+
+float2 UnitGaussian(uint index)
+{
+    uint key = index ^ Hash(_Seed);
+    float u = (float)((Hash(key) >> 9u) + 1u) / 8388609.0f;
+    float v = (float)(Hash(key ^ 0x9e3779b9u) >> 9u) / 8388608.0f;
+    float2 direction;
+    sincos(kTwoPi * v, direction.y, direction.x);
+    return sqrt(-2.0f * log(u)) * direction;
+}
+
+float2 WaveVector(uint2 pixel)
+{
+    // Store DC at (0,0) so the IFFT needs no checkerboard phase correction.
+    int2 bins = int2((pixel + kResolution / 2u) & (kResolution - 1u)) - int(kResolution / 2u);
+    return float2(bins) * (kTwoPi / _PatchLength);
+}
+
+float2 ComplexMultiply(float2 a, float2 b)
+{
+    return float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+float2 MultiplyByI(float2 value)
+{
+    return float2(-value.y, value.x);
+}
+
+float DirectionalElfouhailySpectrum(float k, float phaseSpeed, float cosWind)
+{
+    // Elfouhaily et al. (1997), Eqs. 30-44, 49 and 57-59, at mature-sea wave age.
+    const float inverseWaveAge = 0.84f;
+    float peakSpeed = _ReferenceWindSpeed / inverseWaveAge;
+    float peakK = kGravity / (peakSpeed * peakSpeed);
+    float capillaryK = sqrt(kGravity / kSurfaceTensionOverDensity);
+    float capillarySpeed = sqrt(2.0f * kGravity / capillaryK);
+    float frictionSpeed = _ReferenceWindSpeed * sqrt((0.8f + 0.065f * _ReferenceWindSpeed) * 0.001f);
+
+    float peakRatio = peakK / k;
+    float sigma = 0.08f * (1.0f + 4.0f / (inverseWaveAge * inverseWaveAge * inverseWaveAge));
+    float peakOffset = sqrt(k / peakK) - 1.0f;
+    float peakEnhancement = pow(1.7f, exp(-0.5f * (peakOffset / sigma) * (peakOffset / sigma)));
+    float longWindow = exp(-1.25f * peakRatio * peakRatio - inverseWaveAge * peakOffset / sqrt(10.0f));
+    float longSaturation = 0.003f * sqrt(inverseWaveAge) * (peakSpeed / phaseSpeed) * longWindow * peakEnhancement;
+
+    float frictionRatio = frictionSpeed / capillarySpeed;
+    // Floor the logarithmic fit at light winds below the measured range.
+    float alphaShort = max(1e-4f, 0.01f * (1.0f + (frictionRatio < 1.0f ? 1.0f : 3.0f) * log(frictionRatio)));
+    float capillaryOffset = k / capillaryK - 1.0f;
+    float shortSaturation = 0.5f * alphaShort * (capillarySpeed / phaseSpeed)
+        * exp(-0.25f * capillaryOffset * capillaryOffset);
+
+    float spread = tanh(0.1732868f + 4.0f * pow(abs(phaseSpeed / peakSpeed), 2.5f)
+        + 0.13f * frictionRatio * pow(abs(capillarySpeed / phaseSpeed), 2.5f));
+    float angularDensity = (1.0f + spread * (2.0f * cosWind * cosWind - 1.0f)) / kTwoPi;
+    // Bias traveling-wave power toward +X while preserving the sum of each conjugate pair.
+    float downwindBias = 1.0f + 0.85f * cosWind;
+    float kSquared = k * k;
+    return (longSaturation + shortSaturation) * angularDensity * downwindBias / (kSquared * kSquared);
+}
+
+[numthreads(8, 8, 1)]
+void CS_InitCapillarySpectrum(uint3 id : SV_DispatchThreadID)
+{
+    float2 waveVector = WaveVector(id.xy);
+    float k = length(waveVector);
+    float kMin = kTwoPi / _PatchLength;
+    float kMax = 0.85f * (kResolution / 2u) * kMin;
+    float spectrumWindow = smoothstep(kMin, 3.0f * kMin, k) * (1.0f - smoothstep(0.8f * kMax, kMax, k));
+    float omega = sqrt(kGravity * k + kSurfaceTensionOverDensity * k * k * k);
+    float maxHarmonic = max(1.0f, floor(_SliceCount * 0.28f));
+    float harmonic = clamp(round(omega * _LoopPeriod / kTwoPi), 1.0f, maxHarmonic);
+    _DispersionOut[id.xy] = harmonic * (kTwoPi / _LoopPeriod);
+
+    float2 h0 = 0.0f;
+    if (spectrumWindow > 0.0f)
+    {
+        float density = DirectionalElfouhailySpectrum(k, omega / k, waveVector.x / k);
+        // Integrate over one square frequency cell. The two unit Gaussian components
+        // and the two temporal terms together account for the factor of 1/2.
+        h0 = UnitGaussian(id.x + id.y * kResolution) * (0.5f * kMin * sqrt(density * spectrumWindow));
+    }
+    _SpectrumOut[id.xy] = float4(h0, 0.0f, 0.0f);
+}
+
+[numthreads(8, 8, 1)]
+void CS_PackCapillaryConjugate(uint3 id : SV_DispatchThreadID)
+{
+    uint2 opposite = (kResolution - id.xy) & (kResolution - 1u);
+    float2 h0 = _SpectrumIn.Load(int3(id.xy, 0)).rg;
+    float2 h0Opposite = _SpectrumIn.Load(int3(opposite, 0)).rg;
+    _SpectrumOut[id.xy] = float4(h0, h0Opposite.x, -h0Opposite.y);
+}
+
+[numthreads(8, 8, 1)]
+void CS_UpdateCapillarySlice(uint3 id : SV_DispatchThreadID)
+{
+    float4 spectrum = _SpectrumIn.Load(int3(id.xy, 0));
+    float omega = _DispersionIn.Load(int3(id.xy, 0));
+    float2 phase;
+    sincos(omega * _SliceTime, phase.y, phase.x);
+    float2 height = ComplexMultiply(spectrum.rg, float2(phase.x, -phase.y))
+        + ComplexMultiply(spectrum.ba, phase);
+    float2 k = WaveVector(id.xy);
+    float2 slopeX = MultiplyByI(height) * k.x;
+    float2 slopeZ = MultiplyByI(height) * k.y;
+    float2 curvature = height * dot(k, k); // Negative Laplacian is positive on a crest.
+
+    // Two Hermitian fields are packed as X + iY, yielding X and Y in the real and
+    // imaginary channels after the inverse transform.
+    _IfftOutput[id.xy] = float4(slopeX + MultiplyByI(slopeZ), height + MultiplyByI(curvature));
+}
+
+void TransformLine(uint lineIndex, uint lane, bool vertical)
+{
+    uint2 pixel = vertical ? uint2(lineIndex, lane) : uint2(lane, lineIndex);
+    ifftValues[0][lane] = _IfftInput.Load(int3(pixel, 0));
+    GroupMemoryBarrierWithGroupSync();
+
+    uint source = 0u;
+    for (uint stride = kResolution / 2u; stride > 0u; stride >>= 1u)
+    {
+        uint target = 1u - source;
+        if (lane < kResolution / 2u)
+        {
+            uint block = lane & ~(stride - 1u);
+            uint evenIndex = block + lane;
+            float2 twiddle;
+            sincos((kTwoPi / kResolution) * block, twiddle.y, twiddle.x);
+            float4 even = ifftValues[source][evenIndex];
+            float4 odd = ifftValues[source][evenIndex + stride];
+            float4 rotatedOdd = float4(ComplexMultiply(twiddle, odd.rg), ComplexMultiply(twiddle, odd.ba));
+            ifftValues[target][lane] = even + rotatedOdd;
+            ifftValues[target][lane + kResolution / 2u] = even - rotatedOdd;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        source = target;
+    }
+
+    // H0 already contains the physical Fourier-series amplitudes.
+    _IfftOutput[pixel] = ifftValues[source][lane];
+}
+
+[numthreads(128, 1, 1)]
+void CS_HorizontalIFFT128(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+    TransformLine(group.x, lane.x, false);
+}
+
+[numthreads(128, 1, 1)]
+void CS_VerticalIFFT128(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+    TransformLine(group.x, lane.x, true);
+}
+
+[numthreads(8, 8, 1)]
+void CS_WriteCapillarySlice(uint3 id : SV_DispatchThreadID)
+{
+    float4 spatial = _IfftInput.Load(int3(id.xy, 0));
+    float2 slope = spatial.rg * _SlopeScale;
+    float curvatureNorm = spatial.a / 32.0f;
+    _CapillaryArrayOut[uint3(id.xy, _SliceIndex)] = float4(
+        slope, min(dot(slope, slope), 16.0f), saturate(0.5f + curvatureNorm * 0.5f));
+}

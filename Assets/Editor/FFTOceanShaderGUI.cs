@@ -33,18 +33,19 @@ namespace Water.Editor
                 "_TroughAODepth", ReceiveShadowsProperty }),
             ("Roughness & Normals", new[] { "_Roughness", "_FoamRoughness", "_VarianceRoughnessStrength",
                 "_NormalStrength", "_NormalVariation", "_CapillaryNormalStrength", "_CapillaryTiling",
-                "_CapillarySpeed", "_CapillaryDistance" }),
+                "_CapillarySpeed", "_CapillaryDistance", "_CapillaryCatsPawStrength", "_CapillaryCatsPawScale",
+                "_CapillaryTroughDamp", "_CapillaryFoamDamp" }),
             ("Foam & Contact", new[] { "_FoamOpacity", "_ContactFoam", "_ContactWidth", "_FoamShadowFloor",
                 "_FoamAmbientTint", "_FoamSunDesaturation", UseFoamDetailProperty,
                 FoamDetailTextureProperty, "_FoamDetailTiling", "_FoamDetailStrength", "_FoamEdgeSoftness",
                 "_FoamFlowSpeed", "_SubsurfaceFoamColor", "_FoamWindDirection", "_FoamCapThreshold" }),
             ("Shallow Refraction & Caustics", new[] { UseRefractionProperty, "_RefractionStrength", "_RefractionDepthScale",
-                "_RefractionAbsorption", "_CausticsStrength", "_CausticsScale", "_CausticsSpeed",
+                "_RefractionCapillaryScale", "_RefractionAbsorption", "_CausticsStrength", "_CausticsScale", "_CausticsSpeed",
                 "_CausticsChromaticSplit", "_CausticsDepthFade", "_CausticsDistance" }),
             ("Distance & Horizon Fog", new[] { "_DetailDistance", "_FoamDistance", "_FogDistance" }),
             ("Future Hooks (Planar / Cloud / Rain)", new[] { UsePlanarReflectionProperty, PlanarReflectionTextureProperty,
                 "_PlanarReflectionBlend", "_PlanarReflectionDistortion", "_PlanarReflectionRoughnessFade",
-                "_PlanarReflectionEdgeFade", UseCloudShadowProperty, "_RainRippleStrength" }),
+                "_PlanarReflectionEdgeFade", "_PlanarCapillaryScale", UseCloudShadowProperty, "_RainRippleStrength" }),
             ("Debug & Diagnostics", new[] { DebugModeProperty })
         };
         private static readonly HashSet<string> GroupedProperties = new HashSet<string>(
@@ -73,7 +74,8 @@ namespace Water.Editor
             ("CloudShadow", 5, 1),
             ("PlanarReflection", 7, 1),
             ("Caustics", 6, 1),
-            ("CoastalField", 7, 5)
+            ("CoastalField", 7, 5),
+            ("CapillaryEnvelope", WorldNormalMode, 2)
         };
 
         private static readonly string[] DebugViewLabels = DebugModeLabels
