@@ -93,6 +93,11 @@ Shader "Water/FFT Ocean"
         _PlanarReflectionEdgeFade ("Planar Screen Edge Fade", Range(0.01, 0.25)) = 0.08
         [Toggle(_OCEAN_CLOUD_SHADOW)] _UseCloudShadow ("Enable Cloud Shadow", Float) = 0
         _RainRippleStrength ("Rain Ripple Strength", Range(0, 1)) = 0.0
+        _RainRippleScale ("Rain Ripple Density Scale", Range(0.4, 2.5)) = 1.0
+        _RainRippleSpeed ("Rain Ripple Speed", Range(0.2, 2.5)) = 1.0
+        _RainRippleDistance ("Rain Ripple Fade Distance (m)", Float) = 32.0
+        _RainSplashStrength ("Rain Splash Crown Strength", Range(0, 1)) = 0.35
+        _RainPlanarScale ("Rain Planar Reflection Scale", Range(0, 1.5)) = 1.0
 
         [KeywordEnum(None, WorldNormal, SlopeVariance, FoamMask, ScatterSplit, Specular, RefractionDepth, BandLOD)] _DebugMode ("Debug View", Float) = 0
         [HideInInspector] _DebugSubMode ("Debug Sub-Mode", Float) = 0
@@ -146,6 +151,7 @@ Shader "Water/FFT Ocean"
             #endif
             #include "FFTOceanAtmosphere.hlsl"
             #include "FFTOceanCoastalField.hlsl"
+            #include "FFTOceanRain.hlsl"
 
             // 顶点阶段使用的 4 张位移贴图（共用同一个线性/三线性循环采样器）
             TEXTURE2D(_OceanDisplacement0);
@@ -205,6 +211,8 @@ Shader "Water/FFT Ocean"
                 float _UsePlanarReflection, _PlanarReflectionBlend, _PlanarReflectionDistortion;
                 float _PlanarReflectionRoughnessFade, _PlanarReflectionEdgeFade;
                 float _UseCloudShadow, _RainRippleStrength;
+                float _RainRippleScale, _RainRippleSpeed, _RainRippleDistance;
+                float _RainSplashStrength, _RainPlanarScale;
                 float4 _SubsurfaceFoamColor, _FoamWindDirection;
                 float _FoamCapThreshold, _SunAtmosphereGlow;
                 float _SparkleStrength, _SparkleRoughness;
@@ -269,7 +277,7 @@ Shader "Water/FFT Ocean"
                 return shoreMask;
             }
 
-            float GetCoastalSimulationTime()
+            float OceanSimulationTime()
             {
                 // A ready FFT band supplies the clock, including an explicit simulation time of zero.
                 return any(_BandTiling > 0.0) ? _OceanSimulationTime : _Time.y;
@@ -309,7 +317,7 @@ Shader "Water/FFT Ocean"
                 if (_OceanCoastalFieldParams.x > 0.5)
                 {
                     OceanCoastalSample field = SampleOceanCoastalField(rest.xz);
-                    OceanCoastalWave coastalWave = EvaluateCoastalBreakerAndSwash(rest.xz, GetCoastalSimulationTime(), field);
+                    OceanCoastalWave coastalWave = EvaluateCoastalBreakerAndSwash(rest.xz, OceanSimulationTime(), field);
                     waveScale = lerp(waveScale, coastalWave.fftAttenuation, field.domainMask);
                     coastalOffset = coastalWave.displacementWS * displacementFade;
                 }
@@ -433,7 +441,7 @@ Shader "Water/FFT Ocean"
                 float2 windPosition = mul(worldToWind, worldXZ);
                 float2 windDx = mul(worldToWind, worldDx);
                 float2 windDy = mul(worldToWind, worldDy);
-                float simTime = GetCoastalSimulationTime();
+                float simTime = OceanSimulationTime();
                 float windRate = _OceanWindDirection.z > 0.5
                     ? clamp(sqrt(_OceanWindDirection.z / 10.0), 0.7, 1.45) : 1.0;
 
@@ -503,23 +511,6 @@ Shader "Water/FFT Ocean"
                 detail.variance = variance * totalScale * totalScale;
             }
 
-            float2 EvaluateRainRippleSlope(float2 worldXZ, float distanceWS)
-            {
-                float2 slope = 0.0;
-                UNITY_BRANCH
-                if (_RainRippleStrength > 0.0001)
-                {
-                    float2 directionA = float2(0.8, 0.6);
-                    float2 directionB = float2(-0.6, 0.8);
-                    float phaseA = dot(worldXZ, directionA) * 9.0 - _Time.y * 8.0;
-                    float phaseB = dot(worldXZ, directionB) * 15.0 - _Time.y * 11.0;
-                    float fade = exp(-distanceWS / 20.0);
-                    slope = (directionA * cos(phaseA) + 0.5 * directionB * cos(phaseB))
-                        * (0.06 * _RainRippleStrength * fade);
-                }
-                return slope;
-            }
-
             // 采样四层 _OceanSlope0..3，一次获得各层坡度（RG）、二阶矩（B）与波浪泡沫（A），
             // 并施加远景低频空间调制与距离衰减，减少远处重复平铺感。
             OceanSample SampleOceanSurface(float2 xz, float distanceWS)
@@ -553,7 +544,6 @@ Shader "Water/FFT Ocean"
                 float waveFoam = raw0.a * _BandWeight.x + raw1.a * _BandWeight.y
                     + raw2.a * _BandWeight.z + raw3.a * _BandWeight.w;
                 surface.foam = saturate(waveFoam * _FoamOpacity) * exp(-distanceWS / max(1.0, _FoamDistance));
-                surface.slope += EvaluateRainRippleSlope(xz, distanceWS);
                 return surface;
             }
 
@@ -831,7 +821,7 @@ Shader "Water/FFT Ocean"
             // 综合计算单像素的受光水体颜色与白沫合成：
             // 能量守恒组合 (1 - F) * 水下颜色 + F * 环境反射 + 太阳 Beckmann/Smith 高光，最后叠受光泡沫。
             float3 EvaluateLitWater(Varyings input, float2 screenUV, float3 normal, float3 planarNormal, float3 view, float foam,
-                float contactFoam, float distanceWS,
+                float contactFoam, float rainSplashCrown, float distanceWS,
             #if defined(_OCEAN_REFRACTION)
                 float3 refractedColor, half3 transmittance, half3 causticsRGB,
             #endif
@@ -914,13 +904,18 @@ Shader "Water/FFT Ocean"
                 float3 litFoam = _FoamColor.rgb * (capDirect + foamAmbient) * foamRelief;
                 float3 water = (1.0 - fresnel) * aeratedUnderwater + fresnel * environment
                     + directSpecular * (1.0 - whitecapMask * 0.85);
-                return lerp(water, litFoam, whitecapMask);
+                float3 litSplash = _FoamColor.rgb * (capDirect * 0.75 + foamAmbient * 1.15);
+                float rainSplashMask = saturate(rainSplashCrown) * (1.0 - whitecapMask);
+                return lerp(water, litFoam, whitecapMask) + litSplash * rainSplashMask;
             #endif
             }
 
             // 片元着色器主入口：采样表面 -> 叠加接触泡沫 -> 重建法线 -> 合成光照 -> 应用地平线远雾。
             half4 Frag(Varyings input) : SV_Target
             {
+                // Derivatives must be computed before per-pixel rain branches.
+                float2 restDx = ddx(input.restPosition);
+                float2 restDy = ddy(input.restPosition);
                 // 当前水面片元到相机的世界距离（用于细节衰减、泡沫衰减与远雾）
                 float distanceWS = distance(input.positionWS, _WorldSpaceCameraPos);
                 // 归一化屏幕 UV（用于读取深度图和反射探针屏幕空间数据）
@@ -938,7 +933,7 @@ Shader "Water/FFT Ocean"
                 {
                     OceanCoastalSample field = SampleOceanCoastalField(input.restPosition);
                     OceanCoastalWave coastalWave = EvaluateCoastalBreakerAndSwash(input.restPosition,
-                        GetCoastalSimulationTime(), field);
+                        OceanSimulationTime(), field);
                     surface.slope += coastalWave.highFreqSlope;
                     shoreFoamScale = lerp(shoreFoamScale, coastalWave.fftAttenuation, field.domainMask);
                     breakerFoam = coastalWave.breakerFoam;
@@ -982,11 +977,25 @@ Shader "Water/FFT Ocean"
                 CapillaryDetail capillary;
                 EvaluateCapillaryDetail(input.restPosition, distanceWS,
                     input.waveHeight, finalFoam, surface.slopeVariance, capillary);
-                surface.slope = macroSlope + capillary.slope;
-                surface.slopeVariance += capillary.variance;
+                OceanRainRipples rain = (OceanRainRipples)0;
+                UNITY_BRANCH
+                if (_RainRippleStrength > 0.0001)
+                {
+                    rain = EvaluateOceanRainRipples(input.restPosition, restDx, restDy,
+                        OceanSimulationTime(), distanceWS, _RainRippleStrength, _RainRippleScale,
+                        _RainRippleSpeed, _RainRippleDistance, _RainSplashStrength);
+                    float rainFoamDamp = saturate(1.0 - finalFoam * 1.15);
+                    float rainSteepDamp = rcp(1.0 + dot(macroSlope, macroSlope) * 1.6);
+                    float rainDamp = rainFoamDamp * rainSteepDamp;
+                    rain.slope *= rainDamp;
+                    rain.splashCrown *= rainDamp;
+                    rain.variance *= rainDamp * rainDamp;
+                }
+                surface.slope = macroSlope + capillary.slope + rain.slope;
+                surface.slopeVariance += capillary.variance + rain.variance;
                 // 由坡度 (∂H/∂x, ∂H/∂z) 重建单位世界法线 (-sx, 1, -sz)
                 float3 normal = normalize(float3(-surface.slope.x, 1.0, -surface.slope.y));
-                float2 planarSlope = macroSlope + capillary.slope * _PlanarCapillaryScale;
+                float2 planarSlope = macroSlope + capillary.slope * _PlanarCapillaryScale + rain.slope * _RainPlanarScale;
                 float3 planarNormal = normalize(float3(-planarSlope.x, 1.0, -planarSlope.y));
             #if defined(_OCEAN_REFRACTION) || defined(_DEBUG_MODE_REFRACTIONDEPTH)
                 bool rawValidDepth = (depthGap > 0.002) && (sceneDepth < 0.999 * _ProjectionParams.z);
@@ -1040,6 +1049,9 @@ Shader "Water/FFT Ocean"
                 UNITY_BRANCH
                 if (_DebugSubMode >= 1.5 && _DebugSubMode < 2.5)
                     return half4(saturate(capillary.catsPaw), saturate(capillary.dampedFade), saturate(capillary.variance * 12.0), 1.0);
+                UNITY_BRANCH
+                if (_DebugSubMode >= 2.5 && _DebugSubMode < 3.5)
+                    return half4(saturate(rain.slope * 3.0 + 0.5), saturate(rain.splashCrown + rain.variance * 25.0), 1.0);
                 return half4(normal * 0.5 + 0.5, 1.0);
             #elif defined(_DEBUG_MODE_SLOPEVARIANCE)
                 return half4(saturate(surface.slopeVariance * 4.0).xxx, 1.0);
@@ -1109,7 +1121,8 @@ Shader "Water/FFT Ocean"
             #endif
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
-                float3 water = EvaluateLitWater(input, screenUV, normal, planarNormal, view, finalFoam, contactContribution, distanceWS,
+                float3 water = EvaluateLitWater(input, screenUV, normal, planarNormal, view, finalFoam,
+                    contactContribution, rain.splashCrown, distanceWS,
             #if defined(_OCEAN_REFRACTION)
                     refractedColor, transmittance, causticsRGB,
             #endif

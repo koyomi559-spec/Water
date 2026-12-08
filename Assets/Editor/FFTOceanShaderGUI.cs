@@ -45,7 +45,8 @@ namespace Water.Editor
             ("Distance & Horizon Fog", new[] { "_DetailDistance", "_FoamDistance", "_FogDistance" }),
             ("Future Hooks (Planar / Cloud / Rain)", new[] { UsePlanarReflectionProperty, PlanarReflectionTextureProperty,
                 "_PlanarReflectionBlend", "_PlanarReflectionDistortion", "_PlanarReflectionRoughnessFade",
-                "_PlanarReflectionEdgeFade", "_PlanarCapillaryScale", UseCloudShadowProperty, "_RainRippleStrength" }),
+                "_PlanarReflectionEdgeFade", "_PlanarCapillaryScale", UseCloudShadowProperty, "_RainRippleStrength",
+                "_RainRippleScale", "_RainRippleSpeed", "_RainRippleDistance", "_RainSplashStrength", "_RainPlanarScale" }),
             ("Debug & Diagnostics", new[] { DebugModeProperty })
         };
         private static readonly HashSet<string> GroupedProperties = new HashSet<string>(
@@ -75,7 +76,8 @@ namespace Water.Editor
             ("PlanarReflection", 7, 1),
             ("Caustics", 6, 1),
             ("CoastalField", 7, 5),
-            ("CapillaryEnvelope", WorldNormalMode, 2)
+            ("CapillaryEnvelope", WorldNormalMode, 2),
+            ("RainRipples", WorldNormalMode, 3)
         };
 
         private static readonly string[] DebugViewLabels = DebugModeLabels
