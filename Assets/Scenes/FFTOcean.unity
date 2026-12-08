@@ -23,7 +23,7 @@ RenderSettings:
   m_AmbientSkyColor: {r: 0.49, g: 0.67, b: 0.85, a: 1}
   m_AmbientEquatorColor: {r: 0.48, g: 0.6, b: 0.62, a: 1}
   m_AmbientGroundColor: {r: 0.23, g: 0.25, b: 0.24, a: 1}
-  m_AmbientIntensity: 0.74
+  m_AmbientIntensity: 0.7
   m_AmbientMode: 1
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
   m_SkyboxMaterial: {fileID: 2100000, guid: d43cbefb8c7e40b4a257df69726120ae, type: 2}
@@ -35,7 +35,7 @@ RenderSettings:
   m_DefaultReflectionMode: 0
   m_DefaultReflectionResolution: 128
   m_ReflectionBounces: 1
-  m_ReflectionIntensity: 0.74
+  m_ReflectionIntensity: 0.7
   m_CustomReflection: {fileID: 0}
   m_Sun: {fileID: 203844588}
   m_UseRadianceAmbientProbe: 0
@@ -291,8 +291,8 @@ Light:
   serializedVersion: 10
   m_Type: 1
   m_Shape: 0
-  m_Color: {r: 1, g: 0.96, b: 0.9, a: 1}
-  m_Intensity: 2.15
+  m_Color: {r: 1, g: 0.96, b: 0.91, a: 1}
+  m_Intensity: 2.3
   m_Range: 10
   m_SpotAngle: 30
   m_InnerSpotAngle: 21.80208
@@ -350,7 +350,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 203844586}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.06668272, y: 0.93270814, z: -0.26744977, w: 0.23255028}
+  m_LocalRotation: {x: 0.071739905, y: 0.9266518, z: -0.28773302, w: 0.23104024}
   m_LocalPosition: {x: 0, y: 3, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -428,11 +428,11 @@ MonoBehaviour:
   useWindSpectrum: 1
   primaryWind:
     scale: 1
-    windSpeed: 7.5
+    windSpeed: 7.35
     fetch: 45000
     directionDegrees: -108
     spreadBlend: 1
-    swell: 0.55
+    swell: 0.64
     gamma: 3.3
     shortWavesFade: 0.2
   secondaryWind:
@@ -523,7 +523,7 @@ MonoBehaviour:
   - {fileID: 247083890}
   - {fileID: 247083891}
   - {fileID: 247083892}
-  bandWeights: {x: 0.65, y: 0.7, z: 0.68, w: 0.62}
+  bandWeights: {x: 0.72, y: 0.68, z: 0.5, w: 0.38}
   spectrumPreset: {fileID: 0}
   rings: 192
   sectors: 256
@@ -559,11 +559,11 @@ MonoBehaviour:
   useWindSpectrum: 1
   primaryWind:
     scale: 1
-    windSpeed: 7.5
+    windSpeed: 7.35
     fetch: 45000
     directionDegrees: -108
     spreadBlend: 1
-    swell: 0.55
+    swell: 0.64
     gamma: 3.3
     shortWavesFade: 0.2
   secondaryWind:
@@ -617,11 +617,11 @@ MonoBehaviour:
   useWindSpectrum: 1
   primaryWind:
     scale: 1
-    windSpeed: 7.5
+    windSpeed: 7.35
     fetch: 45000
     directionDegrees: -108
     spreadBlend: 1
-    swell: 0.55
+    swell: 0.64
     gamma: 3.3
     shortWavesFade: 0.2
   secondaryWind:
@@ -675,11 +675,11 @@ MonoBehaviour:
   useWindSpectrum: 1
   primaryWind:
     scale: 1
-    windSpeed: 7.5
+    windSpeed: 7.35
     fetch: 45000
     directionDegrees: -108
     spreadBlend: 1
-    swell: 0.55
+    swell: 0.64
     gamma: 3.3
     shortWavesFade: 0.2
   secondaryWind:
@@ -11349,25 +11349,25 @@ MonoBehaviour:
     cloudPhaseG: 0.71
     cloudWindSpeed: {x: 12, y: 5}
   crystalShallows:
-    sunPitchDegrees: 32
+    sunPitchDegrees: 34.5
     sunYawDegrees: 152
-    sunColor: {r: 1, g: 0.96, b: 0.9, a: 1}
-    sunIntensity: 2.15
-    horizonColor: {r: 0.62, g: 0.82, b: 0.94, a: 1}
-    zenithColor: {r: 0.07, g: 0.32, b: 0.72, a: 1}
-    fogColor: {r: 0.62, g: 0.82, b: 0.94, a: 1}
-    fogDistance: 520
-    ambientScale: 0.74
+    sunColor: {r: 1, g: 0.96, b: 0.91, a: 1}
+    sunIntensity: 2.3
+    horizonColor: {r: 0.66, g: 0.84, b: 0.95, a: 1}
+    zenithColor: {r: 0.075, g: 0.34, b: 0.76, a: 1}
+    fogColor: {r: 0.66, g: 0.84, b: 0.95, a: 1}
+    fogDistance: 400
+    ambientScale: 0.7
     ambientSkyColor: {r: 0.49, g: 0.67, b: 0.85, a: 1}
     ambientEquatorColor: {r: 0.48, g: 0.6, b: 0.62, a: 1}
     ambientGroundColor: {r: 0.23, g: 0.25, b: 0.24, a: 1}
     cloudWeight: 1
-    cloudCoverage: 0.32
-    cloudDensity: 0.95
+    cloudCoverage: 0.28
+    cloudDensity: 0.85
     cloudAltitude: 1400
     cloudScale: 0.0009
     cloudSoftness: 0.22
-    cloudShadowStrength: 0.38
+    cloudShadowStrength: 0.3
     cloudSilverLining: 0.82
     cloudDetailWarp: 0.32
     cloudHorizonFade: 0.82
@@ -16731,7 +16731,7 @@ PrefabInstance:
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalPosition.y
-      value: -0.90501714
+      value: -0.9109429
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
@@ -16741,22 +16741,22 @@ PrefabInstance:
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.w
-      value: 0.9998749
+      value: 0.99986684
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.x
-      value: 0.008695165
+      value: 0.0096679
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.y
-      value: 0.011692363
+      value: 0.011692269
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.z
-      value: -0.0061572064
+      value: -0.006019254
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}

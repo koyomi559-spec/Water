@@ -12,15 +12,15 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 632d8920cf0cbba4eae80b3c63ec90d8, type: 3}
   m_Name: CrystalShallows
   m_EditorClassIdentifier: 
-  bandWeights: {x: 0.65, y: 0.7, z: 0.68, w: 0.62}
+  bandWeights: {x: 0.72, y: 0.68, z: 0.5, w: 0.38}
   useWindSpectrum: 1
   primaryWind:
     scale: 1
-    windSpeed: 7.5
+    windSpeed: 7.35
     fetch: 45000
     directionDegrees: -108
     spreadBlend: 1
-    swell: 0.55
+    swell: 0.64
     gamma: 3.3
     shortWavesFade: 0.2
   secondaryWind:
@@ -58,9 +58,9 @@ MonoBehaviour:
     foamPower: 2
     foamAdd: 0.02
     foamDecayRate: 0.075
-  foamOpacity: 0.28
-  normalStrength: 1.05
+  foamOpacity: 0.22
+  normalStrength: 0.88
   rainRippleStrength: 0
-  fogDistance: 520
-  capillaryNormalStrength: 0.28
-  troughAOStrength: 0.22
+  fogDistance: 400
+  capillaryNormalStrength: 0.2
+  troughAOStrength: 0.26
