@@ -183,8 +183,8 @@ public class InitialSpectrumGenerator : MonoBehaviour
     /// <summary>持久化渲染输出-位移与泡沫图（优先 ARGBHalf）：RGBA = (水平X位移, 高度Y, 水平Z位移, 泡沫)。</summary>
     [SerializeField, Tooltip("RGBA = displaced X, height, displaced Z, foam.")] private RenderTexture displacementAndFoam;
 
-    /// <summary>持久化渲染输出-坡度与泡沫图（优先 ARGBHalf）：RG = 修正坡度(X,Z)，B = 原始 Jacobian，A = 泡沫。</summary>
-    [SerializeField, Tooltip("RG = corrected X/Z slopes, B = Jacobian, A = foam.")] private RenderTexture slopeAndJacobian;
+    /// <summary>持久化渲染输出-坡度与泡沫图（优先 ARGBHalf）：RG = 修正坡度(X,Z)，B = 坡度二阶矩(sx^2 + sz^2)，A = 泡沫。</summary>
+    [SerializeField, Tooltip("RG = corrected X/Z slopes, B = slope second moment (sx^2 + sz^2), A = foam.")] private RenderTexture slopeAndJacobian;
 
     /// <summary>持久化泡沫历史缓冲（RFloat）：R = 上一帧累积的泡沫强度（0 ~ 1），用全精度避免高帧率增量下溢。</summary>
     [SerializeField, Tooltip("R = accumulated foam, from zero to one.")] private RenderTexture foamMask;
@@ -195,7 +195,7 @@ public class InitialSpectrumGenerator : MonoBehaviour
     /// <summary>只读访问：当前帧空间位移与泡沫图。</summary>
     public RenderTexture DisplacementAndFoam => displacementAndFoam;
 
-    /// <summary>只读访问：当前帧表面坡度、Jacobian 与泡沫图。</summary>
+    /// <summary>只读访问：当前帧表面坡度、坡度二阶矩与泡沫图。</summary>
     public RenderTexture SlopeAndJacobian => slopeAndJacobian;
 
     /// <summary>只读访问：时域累积泡沫历史图。</summary>
@@ -644,7 +644,7 @@ public class InitialSpectrumGenerator : MonoBehaviour
         return EnsureTexture(ref displacementAndFoam, resolution, "Ocean Displacement and Foam",
                    format, filter, filterOceanMaps) &&
                EnsureTexture(ref slopeAndJacobian, resolution, "Ocean Slopes, Jacobian and Foam",
-                   format, filter, filterOceanMaps);
+                   format, filter, filterOceanMaps, anisoLevel: filterOceanMaps ? 8 : 1);
     }
 
     /// <summary>检测当前 GPU 是否同时支持指定 RenderTextureFormat 的常规渲染与 Compute 随机写（UAV）。</summary>

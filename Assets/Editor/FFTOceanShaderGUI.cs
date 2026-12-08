@@ -29,9 +29,11 @@ namespace Water.Editor
             ("Colors & Atmosphere", new[] { "_ScatterColor", "_CrestColor", "_FoamColor", "_HorizonColor", "_ZenithColor" }),
             ("Lighting & Scatter", new[] { "_CrestScatter", "_ViewScatter", "_LightScatter", "_AmbientScatter",
                 "_ScatterShadowFloor", "_ReflectionStrength", "_SkyProbeBlend", "_SunSpecular",
-                "_SunAtmosphereGlow", "_SparkleStrength", "_SparkleRoughness", "_TroughAOStrength",
-                "_TroughAODepth", ReceiveShadowsProperty }),
+                "_SunAtmosphereGlow", "_SparkleStrength", "_SparkleRoughness", "_SunDiskAngularRadius",
+                "_SpecularMultiScatter", "_SpecularMaxPeak", "_TroughAOStrength", "_TroughAODepth",
+                ReceiveShadowsProperty }),
             ("Roughness & Normals", new[] { "_Roughness", "_FoamRoughness", "_VarianceRoughnessStrength",
+                "_SpecularAAVariance", "_SpecularAAThreshold", "_SpecularAnisotropy",
                 "_NormalStrength", "_NormalVariation", "_CapillaryNormalStrength", "_CapillaryTiling",
                 "_CapillarySpeed", "_CapillaryDistance", "_CapillaryCatsPawStrength", "_CapillaryCatsPawScale",
                 "_CapillaryTroughDamp", "_CapillaryFoamDamp" }),
@@ -77,7 +79,9 @@ namespace Water.Editor
             ("Caustics", 6, 1),
             ("CoastalField", 7, 5),
             ("CapillaryEnvelope", WorldNormalMode, 2),
-            ("RainRipples", WorldNormalMode, 3)
+            ("RainRipples", WorldNormalMode, 3),
+            ("LeanVsProjectedAA", 2, 1),
+            ("SpecLobeSplit", 5, 2)
         };
 
         private static readonly string[] DebugViewLabels = DebugModeLabels

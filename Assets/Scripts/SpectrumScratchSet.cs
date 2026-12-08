@@ -147,13 +147,16 @@ internal sealed class SpectrumScratchSet
     /// <param name="format">像素格式，默认全精度 ARGBFloat。</param>
     /// <param name="filter">采样过滤模式，默认 Point（频域/计算纹理无需插值）。</param>
     /// <param name="mipMaps">是否启用多级渐远纹理（Mipmap）。</param>
+    /// <param name="anisoLevel">各向异性过滤级别。</param>
     internal static bool EnsureTexture(ref RenderTexture texture, int size, string name,
         RenderTextureFormat format = RenderTextureFormat.ARGBFloat, FilterMode filter = FilterMode.Point,
-        bool mipMaps = false)
+        bool mipMaps = false, int anisoLevel = 1)
     {
-        // 若已有纹理但尺寸、格式或 Mipmap 开关不匹配，先彻底释放旧纹理
+        anisoLevel = Mathf.Clamp(anisoLevel, 0, 16);
+        // 若已有纹理的分配或采样设置不匹配，先彻底释放旧纹理
         if (texture != null && (texture.width != size || texture.height != size ||
-            texture.format != format || texture.useMipMap != mipMaps))
+            texture.format != format || texture.useMipMap != mipMaps ||
+            texture.filterMode != filter || texture.anisoLevel != anisoLevel))
             ReleaseTexture(ref texture);
 
         // 按线性颜色空间、可随机写入（UAV）、循环平铺（Repeat）创建计算用纹理
@@ -165,6 +168,7 @@ internal sealed class SpectrumScratchSet
                 hideFlags = HideFlags.HideAndDontSave,
                 enableRandomWrite = true,
                 filterMode = filter,
+                anisoLevel = anisoLevel,
                 wrapMode = TextureWrapMode.Repeat,
                 useMipMap = mipMaps,
                 autoGenerateMips = false
