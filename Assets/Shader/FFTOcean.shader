@@ -139,6 +139,7 @@ Shader "Water/FFT Ocean"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
             #endif
             #include "FFTOceanAtmosphere.hlsl"
+            #include "FFTOceanCoastalField.hlsl"
 
             // 顶点阶段使用的 4 张位移贴图（共用同一个线性/三线性循环采样器）
             TEXTURE2D(_OceanDisplacement0);
@@ -255,6 +256,12 @@ Shader "Water/FFT Ocean"
                 return shoreMask;
             }
 
+            float GetCoastalSimulationTime()
+            {
+                // A ready FFT band supplies the clock, including an explicit simulation time of zero.
+                return any(_BandTiling > 0.0) ? _OceanSimulationTime : _Time.y;
+            }
+
             // 顶点着色器：将径向网格平移至相机下方，按局部顶点间距选取 Mip 采样四层位移并推动海面顶点。
             Varyings Vert(Attributes input)
             {
@@ -284,12 +291,22 @@ Shader "Water/FFT Ocean"
                 float shoreFactor = EvaluateShoreDampFactor(rest.xz);
                 float waveScale = lerp(_OceanShoreDampParams.z > 0.5 ? saturate(_OceanShoreDampParams.x) : 1.0,
                     1.0, shoreFactor);
+                float3 coastalOffset = 0.0;
+                UNITY_BRANCH
+                if (_OceanCoastalFieldParams.x > 0.5)
+                {
+                    OceanCoastalSample field = SampleOceanCoastalField(rest.xz);
+                    OceanCoastalWave coastalWave = EvaluateCoastalBreakerAndSwash(rest.xz, GetCoastalSimulationTime(), field);
+                    waveScale = lerp(waveScale, coastalWave.fftAttenuation, field.domainMask);
+                    coastalOffset = coastalWave.displacementWS * displacementFade;
+                }
+
                 float displacementScale = displacementFade * waveScale;
-                output.positionWS = rest + offset * displacementScale;
+                output.positionWS = rest + offset * displacementScale + coastalOffset;
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.viewDepth = -TransformWorldToView(output.positionWS).z;
                 output.ambientSH = SampleSH(half3(0, 1, 0));
-                output.waveHeight = (d0.y * _BandWeight.x + d1.y * _BandWeight.y) * displacementScale;
+                output.waveHeight = (d0.y * _BandWeight.x + d1.y * _BandWeight.y) * displacementScale + coastalOffset.y;
                 return output;
             }
 
@@ -802,6 +819,32 @@ Shader "Water/FFT Ocean"
                 float shoreFactor = EvaluateShoreDampFactor(input.restPosition);
                 float shoreFoamScale = lerp(_OceanShoreDampParams.z > 0.5 ? saturate(_OceanShoreDampParams.y) : 1.0,
                     1.0, shoreFactor);
+                float breakerFoam = 0.0;
+            #if defined(_DEBUG_MODE_BANDLOD)
+                float3 coastalDebug = 0.0;
+            #endif
+                UNITY_BRANCH
+                if (_OceanCoastalFieldParams.x > 0.5)
+                {
+                    OceanCoastalSample field = SampleOceanCoastalField(input.restPosition);
+                    OceanCoastalWave coastalWave = EvaluateCoastalBreakerAndSwash(input.restPosition,
+                        GetCoastalSimulationTime(), field);
+                    surface.slope += coastalWave.highFreqSlope;
+                    shoreFoamScale = lerp(shoreFoamScale, coastalWave.fftAttenuation, field.domainMask);
+                    breakerFoam = coastalWave.breakerFoam;
+                #if defined(_DEBUG_MODE_BANDLOD)
+                    float maxDepth = max(0.01, _OceanCoastalFieldParams.y);
+                    float sdfRange = max(0.1, _OceanCoastalWaveParams.x * 2.5);
+                    float height = max(0.05, _OceanCoastalWaveParams.z);
+                    coastalDebug = float3(
+                        saturate(field.waterDepth / maxDepth) * field.domainMask,
+                        saturate(field.sdf / sdfRange) * field.domainMask,
+                        saturate(abs(coastalWave.displacementWS.y - coastalWave.swashHeight) / height
+                            + coastalWave.swashHeight / height + breakerFoam));
+                #endif
+                }
+                // Damp FFT wave foam before merging coastal breaker/swash foam so both get organic detail erosion.
+                surface.foam = saturate(surface.foam * shoreFoamScale + breakerFoam);
             #if defined(_OCEAN_FOAM_DETAIL)
                 // 静止世界坐标使网纹随波形稳定，两类泡沫共用一个双尺度图样。
                 float foamPattern = SampleFoamDetailPattern(input.restPosition);
@@ -813,6 +856,7 @@ Shader "Water/FFT Ocean"
                 float foamErosionStrength = _FoamDetailStrength * exp(-distanceWS / 220.0);
                 surface.foam = lerp(surface.foam, erodedWave, foamErosionStrength);
             #endif
+
                 // 接触泡沫、浅水折射与深度视图共用未扰动的不透明深度。
                 float rawSceneDeviceDepth = SampleSceneDepth(screenUV);
                 float sceneDepth = LinearEyeDepth(rawSceneDeviceDepth, _ZBufferParams);
@@ -866,8 +910,7 @@ Shader "Water/FFT Ocean"
                     foamPattern, softness,
             #endif
                     surface);
-                // Contact keeps its original breakup. Only the wave foam is damped.
-                surface.foam *= shoreFoamScale;
+                // Contact keeps its original breakup; wave/breaker foam was already damped and eroded above.
                 float finalFoam = saturate(surface.foam + contactContribution);
                 float2 macroSlope = surface.slope;
                 float capVariance;
@@ -907,6 +950,10 @@ Shader "Water/FFT Ocean"
                 return rawValidDepth ? half4(saturate(normalizedDepth).xxx, 1.0) : half4(0.0, 0.05, 0.12, 1.0);
             #endif
             #elif defined(_DEBUG_MODE_BANDLOD)
+                UNITY_BRANCH
+                if (_DebugSubMode >= 4.5 && _DebugSubMode < 5.5)
+                    return half4(coastalDebug, 1.0);
+
                 UNITY_BRANCH
                 if (_DebugSubMode >= 0.5 && _DebugSubMode < 1.5)
                 {

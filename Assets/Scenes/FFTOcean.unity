@@ -737,6 +737,7 @@ GameObject:
   m_Component:
   - component: {fileID: 333037187}
   - component: {fileID: 333037186}
+  - component: {fileID: 333037188}
   m_Layer: 0
   m_Name: CoastalStage
   m_TagString: Untagged
@@ -781,6 +782,32 @@ Transform:
   - {fileID: 898285678}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &333037188
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 333037185}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7c577b36cc98f30429ae89ea6e5f705a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  heightBakeShader: {fileID: 4800000, guid: df764c96136a5b64e81585a4a2eb0f19, type: 3}
+  coastalFieldCompute: {fileID: 7200000, guid: 9b40c2fa2a654834a9a26989051305de, type: 3}
+  targetRoot: {fileID: 333037187}
+  domainCenterXZ: {x: 32, y: 42}
+  domainSizeMeters: 256
+  waterLevel: 0
+  maxDepth: 18
+  breakerStrength: 1
+  swashStrength: 1
+  breakerWavelength: 14
+  breakerSpeed: 3.8
+  breakerHeight: 0.55
+  shoreDampDepth: 6
+  enableCoastalField: 1
 --- !u!1 &494375649
 GameObject:
   m_ObjectHideFlags: 0

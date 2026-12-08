@@ -72,7 +72,8 @@ namespace Water.Editor
             ("TroughAO", 4, 1),
             ("CloudShadow", 5, 1),
             ("PlanarReflection", 7, 1),
-            ("Caustics", 6, 1)
+            ("Caustics", 6, 1),
+            ("CoastalField", 7, 5)
         };
 
         private static readonly string[] DebugViewLabels = DebugModeLabels

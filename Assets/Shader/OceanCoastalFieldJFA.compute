@@ -1,0 +1,109 @@
+#pragma kernel CS_InitJFA
+#pragma kernel CS_StepJFA
+#pragma kernel CS_FinalizeCoastalField
+
+Texture2D<float> _TerrainHeight;
+Texture2D<float4> _SeedsIn;
+RWTexture2D<float4> _SeedsOut;
+RWTexture2D<float4> _OceanCoastalFieldTex;
+
+int _Resolution;
+int _JumpStep;
+float _WaterLevel;
+float _MetersPerTexel;
+
+float ReadDepth(int2 texel)
+{
+    int2 pixel = clamp(texel, 0, _Resolution - 1);
+    return _WaterLevel - _TerrainHeight.Load(int3(pixel, 0));
+}
+
+// XY holds the nearest land seed, ZW the nearest water seed for the negative SDF.
+[numthreads(8, 8, 1)]
+void CS_InitJFA(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint)_Resolution))
+        return;
+
+    float2 pixel = (float2)id.xy;
+    float2 invalid = float2(-1.0, -1.0);
+    bool land = ReadDepth(int2(id.xy)) <= 0.0;
+    _SeedsOut[id.xy] = land ? float4(pixel, invalid) : float4(invalid, pixel);
+}
+
+void KeepCloserSeed(float2 pixel, float2 candidate, inout float2 nearest, inout float bestDistanceSq)
+{
+    float2 delta = candidate - pixel;
+    float distanceSq = dot(delta, delta);
+    if (candidate.x >= 0.0 && distanceSq < bestDistanceSq)
+    {
+        nearest = candidate;
+        bestDistanceSq = distanceSq;
+    }
+}
+
+[numthreads(8, 8, 1)]
+void CS_StepJFA(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint)_Resolution))
+        return;
+
+    int2 pixel = int2(id.xy);
+    float2 nearestLand = float2(-1.0, -1.0);
+    float2 nearestWater = float2(-1.0, -1.0);
+    float landDistanceSq = 1e20;
+    float waterDistanceSq = 1e20;
+    [unroll]
+    for (int y = -1; y <= 1; y++)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; x++)
+        {
+            int2 neighbor = pixel + int2(x, y) * _JumpStep;
+            if (any(neighbor < 0) || any(neighbor >= _Resolution))
+                continue;
+
+            float4 seeds = _SeedsIn.Load(int3(neighbor, 0));
+            KeepCloserSeed((float2)pixel, seeds.xy, nearestLand, landDistanceSq);
+            KeepCloserSeed((float2)pixel, seeds.zw, nearestWater, waterDistanceSq);
+        }
+    }
+    _SeedsOut[id.xy] = float4(nearestLand, nearestWater);
+}
+
+float2 NormalizeOrZero(float2 value)
+{
+    float lengthSq = dot(value, value);
+    return lengthSq > 1e-12 ? value * rsqrt(max(lengthSq, 1e-12)) : float2(0.0, 0.0);
+}
+
+[numthreads(8, 8, 1)]
+void CS_FinalizeCoastalField(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint)_Resolution))
+        return;
+
+    int2 pixel = int2(id.xy);
+    float depth = ReadDepth(pixel);
+    bool land = depth <= 0.0;
+    float4 seeds = _SeedsIn.Load(int3(pixel, 0));
+    float2 opposite = land ? seeds.zw : seeds.xy;
+
+    // Half a texel puts the zero crossing between the nearest wet and dry centers.
+    float distanceToShore = _Resolution * _MetersPerTexel;
+    float2 inward = float2(0.0, 0.0);
+    if (opposite.x >= 0.0)
+    {
+        float2 delta = (opposite - (float2)pixel) * (land ? -1.0 : 1.0);
+        distanceToShore = (length(delta) - 0.5) * _MetersPerTexel;
+        inward = NormalizeOrZero(delta);
+
+        float2 shallower = NormalizeOrZero(float2(
+            ReadDepth(pixel - int2(1, 0)) - ReadDepth(pixel + int2(1, 0)),
+            ReadDepth(pixel - int2(0, 1)) - ReadDepth(pixel + int2(0, 1))));
+        // A local gradient may come from an unrelated submerged feature.
+        inward = NormalizeOrZero(inward + shallower * (0.5 * saturate(dot(inward, shallower))));
+    }
+
+    _OceanCoastalFieldTex[id.xy] = float4(depth, land ? -distanceToShore : distanceToShore, inward);
+}

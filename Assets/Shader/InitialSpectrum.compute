@@ -139,7 +139,7 @@ float DirectionSpectrum(float theta, float omega, float peakOmega, float4 spread
     float s = ratio <= 1.0f ? 6.97f * ratio2 * ratio2 * ratio : 9.77f * rcp(ratio2 * sqrt(ratio));
     s += 16.0f * tanh(min(ratio, 20.0f)) * swell * swell;
     float directional = NormalizationFactor(s) * pow(abs(cos(0.5f * (theta - direction))), 2.0f * s);
-    float cosine = cos(theta);
+    float cosine = cos(theta - direction);
     // 按 blend 在简单余弦平方分布与完整方向扩散之间插值
     return lerp(2.0f * PI * cosine * cosine, directional, blend);
 }
