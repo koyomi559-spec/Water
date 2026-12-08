@@ -175,7 +175,10 @@ public class InitialSpectrumGenerator : MonoBehaviour
     [Tooltip("Exponential foam decay per 1/60 second.")] [Range(0f, 1f)]
     public float foamDecayRate = 0.05f;
 
-    // ==================== 每波段持久化的 GPU 渲染纹理（共 5 张，含内部 dispersionMap） ====================
+    [Tooltip("Surface foam advection speed as a fraction of wind speed (0 disables advection).")] [Range(0f, 0.35f)]
+    public float foamAdvectionFactor = 0.08f;
+
+    // ==================== 每波段持久化的 GPU 渲染纹理（共 6 张，含内部 dispersionMap） ====================
     /// <summary>持久化打包初始频谱（ARGBFloat）：RG = H0(k)，BA = conj(H0(-k))。</summary>
     [Header("Spectrum and ocean maps")]
     [SerializeField, Tooltip("RG = H0(k), BA = the conjugate of H0(-k).")] private RenderTexture packedSpectrum;
@@ -186,8 +189,9 @@ public class InitialSpectrumGenerator : MonoBehaviour
     /// <summary>持久化渲染输出-坡度与泡沫图（优先 ARGBHalf）：RG = 修正坡度(X,Z)，B = 坡度二阶矩(sx^2 + sz^2)，A = 泡沫。</summary>
     [SerializeField, Tooltip("RG = corrected X/Z slopes, B = slope second moment (sx^2 + sz^2), A = foam.")] private RenderTexture slopeAndJacobian;
 
-    /// <summary>持久化泡沫历史缓冲（RFloat）：R = 上一帧累积的泡沫强度（0 ~ 1），用全精度避免高帧率增量下溢。</summary>
+    /// <summary>当前帧泡沫历史缓冲（RFloat）：R = 累积泡沫强度（0 ~ 1），用全精度避免高帧率增量下溢。</summary>
     [SerializeField, Tooltip("R = accumulated foam, from zero to one.")] private RenderTexture foamMask;
+    private RenderTexture foamHistoryPrevious;
 
     /// <summary>只读访问：共轭打包后的静态初始频谱。</summary>
     public RenderTexture PackedSpectrum => packedSpectrum;
@@ -364,7 +368,7 @@ public class InitialSpectrumGenerator : MonoBehaviour
         {
             lengthScale, gravity, depth, scale, alpha, peakOmega, gamma, directionDegrees, spreadBlend,
             swell, shortWavesFade, lowCutoff, highCutoff, bandBlend,
-            waveSharpness.x, waveSharpness.y, foamBias, foamPower, foamAdd, foamDecayRate
+            waveSharpness.x, waveSharpness.y, foamBias, foamPower, foamAdd, foamDecayRate, foamAdvectionFactor
         };
 
         if (!AllFinite(parameters) || !primaryWind.HasFiniteParameters() || !secondaryWind.HasFiniteParameters())
@@ -387,6 +391,7 @@ public class InitialSpectrumGenerator : MonoBehaviour
         shortWavesFade = Mathf.Clamp(shortWavesFade, 0f, 100f);
         lowCutoff = Mathf.Max(0f, lowCutoff);
         highCutoff = Mathf.Max(lowCutoff, highCutoff);
+        foamAdvectionFactor = Mathf.Clamp(foamAdvectionFactor, 0f, 0.35f);
         return true;
     }
 
@@ -544,6 +549,22 @@ public class InitialSpectrumGenerator : MonoBehaviour
     /// </summary>
     private void AssembleOceanMaps(float step, bool resetFoam)
     {
+        // Swap the previous SRV and current UAV before a history step. Reset writes a fresh current map.
+        if (!resetFoam)
+            (foamHistoryPrevious, foamMask) = (foamMask, foamHistoryPrevious);
+
+        float advectionFactor = Mathf.Clamp(foamAdvectionFactor, 0f, 0.35f);
+        float windDegrees = useWindSpectrum ? primaryWind.directionDegrees : directionDegrees;
+        float windRadians = windDegrees * Mathf.Deg2Rad;
+        float windSpeed = useWindSpectrum ? Mathf.Clamp(primaryWind.windSpeed, 0f, 40f) : 6f;
+        float deltaSeconds = step / 60f;
+        float uvDistance = GeneratedLengthScale > 0f
+            ? windSpeed * advectionFactor * deltaSeconds / GeneratedLengthScale
+            : 0f;
+        Vector4 advectionOffset = resetFoam
+            ? Vector4.zero
+            : new Vector4(Mathf.Cos(windRadians) * uvDistance, Mathf.Sin(windRadians) * uvDistance, 0f, 0f);
+
         var shader = cachedShader;
         shader.SetVector(ShaderIds.WaveSharpness, new Vector4(waveSharpness.x, waveSharpness.y, 0f, 0f));
         shader.SetFloat(ShaderIds.FoamBias, Mathf.Clamp01(foamBias));
@@ -552,10 +573,12 @@ public class InitialSpectrumGenerator : MonoBehaviour
         shader.SetFloat(ShaderIds.FoamDecayRate, Mathf.Clamp01(foamDecayRate));
         shader.SetFloat(ShaderIds.FoamStep, step);
         shader.SetInt(ShaderIds.ResetFoam, resetFoam ? 1 : 0);
+        shader.SetVector(ShaderIds.FoamAdvectionOffset, advectionOffset);
         shader.SetTexture(assemble.Index, ShaderIds.SpatialDisplacementInput, scratch[ScratchMap.SpatialDisplacement]);
         shader.SetTexture(assemble.Index, ShaderIds.SpatialDerivativesInput, scratch[ScratchMap.SpatialDerivatives]);
         shader.SetTexture(assemble.Index, ShaderIds.DisplacementAndFoam, displacementAndFoam);
         shader.SetTexture(assemble.Index, ShaderIds.SlopeAndJacobian, slopeAndJacobian);
+        shader.SetTexture(assemble.Index, ShaderIds.FoamHistoryInput, foamHistoryPrevious);
         shader.SetTexture(assemble.Index, ShaderIds.FoamHistory, foamMask);
         assemble.DispatchGrid(shader, scratch.Size);
 
@@ -592,14 +615,14 @@ public class InitialSpectrumGenerator : MonoBehaviour
         meshRenderer.SetPropertyBlock(oceanProperties);
     }
 
-    /// <summary>检查共享临时缓冲与本波段 5 张持久化纹理是否全部处于有效创建状态。</summary>
+    /// <summary>检查共享临时缓冲与本波段 6 张持久化纹理是否全部处于有效创建状态。</summary>
     private bool TexturesReady() => scratch != null && scratch.IsReady &&
                                     IsCreated(packedSpectrum) && IsCreated(dispersionMap) &&
                                     IsCreated(displacementAndFoam) && IsCreated(slopeAndJacobian) &&
-                                    IsCreated(foamMask);
+                                    IsCreated(foamMask) && IsCreated(foamHistoryPrevious);
 
     /// <summary>
-    /// 向共享池借用匹配当前分辨率的瞬态缓冲，并确保本波段 5 张持久化纹理全部创建成功。
+    /// 向共享池借用匹配当前分辨率的瞬态缓冲，并确保本波段 6 张持久化纹理全部创建成功。
     /// 任一环节失败时回滚释放全部资源并打印错误。
     /// </summary>
     private bool EnsureTextures()
@@ -615,6 +638,8 @@ public class InitialSpectrumGenerator : MonoBehaviour
             EnsureTexture(ref dispersionMap, resolution, "Ocean Dispersion", RenderTextureFormat.RFloat) &&
             EnsureTexture(ref foamMask, resolution, "Jacobian Foam History", RenderTextureFormat.RFloat,
                 FilterMode.Bilinear) &&
+            EnsureTexture(ref foamHistoryPrevious, resolution, "Jacobian Foam History Previous",
+                RenderTextureFormat.RFloat, FilterMode.Bilinear) &&
             EnsureOceanMaps())
             return true;
 
@@ -668,6 +693,7 @@ public class InitialSpectrumGenerator : MonoBehaviour
         ReleaseTexture(ref displacementAndFoam);
         ReleaseTexture(ref slopeAndJacobian);
         ReleaseTexture(ref foamMask);
+        ReleaseTexture(ref foamHistoryPrevious);
     }
 
     /// <summary>
@@ -751,5 +777,7 @@ public class InitialSpectrumGenerator : MonoBehaviour
         public static readonly int SpatialDisplacementInput = Shader.PropertyToID("_SpatialDisplacementInput");
         public static readonly int SpatialDerivativesInput = Shader.PropertyToID("_SpatialDerivativesInput");
         public static readonly int FoamHistory = Shader.PropertyToID("_FoamHistory");
+        public static readonly int FoamHistoryInput = Shader.PropertyToID("_FoamHistoryInput");
+        public static readonly int FoamAdvectionOffset = Shader.PropertyToID("_FoamAdvectionOffset");
     }
 }

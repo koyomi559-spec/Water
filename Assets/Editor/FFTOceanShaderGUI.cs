@@ -41,7 +41,9 @@ namespace Water.Editor
             ("Foam & Contact", new[] { "_FoamOpacity", "_ContactFoam", "_ContactWidth", "_FoamShadowFloor",
                 "_FoamAmbientTint", "_FoamSunDesaturation", UseFoamDetailProperty,
                 FoamDetailTextureProperty, "_FoamDetailTiling", "_FoamDetailStrength", "_FoamEdgeSoftness",
-                "_FoamFlowSpeed", "_SubsurfaceFoamColor", "_FoamWindDirection", "_FoamCapThreshold" }),
+                "_FoamFlowSpeed", "_SubsurfaceFoamColor", "_FoamWindDirection", "_FoamCapThreshold",
+                "_FoamChurnStrength", "_FoamLaceStrength", "_FoamSlopeWarp",
+                "_FoamReliefStrength", "_FoamBacklightWarmth", "_FoamWetSpecular" }),
             ("Shallow Refraction & Caustics", new[] { UseRefractionProperty, "_RefractionStrength", "_RefractionDepthScale",
                 "_RefractionCapillaryScale", "_RefractionAbsorption", "_CausticsStrength", "_CausticsScale", "_CausticsSpeed",
                 "_CausticsChromaticSplit", "_CausticsDepthFade", "_CausticsDistance" }),
@@ -84,7 +86,9 @@ namespace Water.Editor
             ("LeanVsProjectedAA", 2, 1),
             ("SpecLobeSplit", 5, 2),
             ("CrestThinness", 4, 2),
-            ("WaveSelfShadow", 4, 3)
+            ("WaveSelfShadow", 4, 3),
+            ("FoamThreeLayers", 3, 1),
+            ("FoamMicroNormal", 3, 2)
         };
 
         private static readonly string[] DebugViewLabels = DebugModeLabels

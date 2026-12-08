@@ -43,7 +43,9 @@ Texture2D<float4> _SpatialDisplacementInput;     // 输入：IFFT 后的空间�
 Texture2D<float4> _SpatialDerivativesInput;      // 输入：IFFT 后的空间偏导场 (dH/dx, dH/dz, dDx/dx, dDz/dz)
 RWTexture2D<float4> _DisplacementAndFoam;        // 输出：最终顶点位移与泡沫贴图
 RWTexture2D<float4> _SlopeAndJacobian;           // 输出：修正坡度、坡度二阶矩与泡沫贴图
-RWTexture2D<float> _FoamHistory;                 // 读写：上一帧累积的泡沫历史（0 ~ 1）
+Texture2D<float> _FoamHistoryInput;             // 读取：上一帧累积的泡沫历史（0 ~ 1）
+SamplerState sampler_FoamHistoryInput;
+RWTexture2D<float> _FoamHistory;                 // 写入：本帧累积的泡沫历史（0 ~ 1）
 
 int _Resolution, _Seed;                          // _Resolution: 频谱边长(2的幂)；_Seed: 高斯随机种子
 float _LengthScale, _Gravity, _Depth;            // _LengthScale: 周期长度(m)；_Gravity: 重力(m/s²)；_Depth: 水深(m)
@@ -53,6 +55,7 @@ float4 _PrimarySpreading, _SecondarySpreading;   // 主/次风谱方向参数：
 float _LowCutoff, _HighCutoff, _BandBlend;       // 波数下限截止、上限截止、边界平滑重叠比例
 float2 _WaveSharpness;                           // X/Z 轴水平位移尖峰缩放系数（Choppiness）
 float _FoamBias, _FoamPower, _FoamAdd, _FoamDecayRate, _FoamStep; // 泡沫阈值、整形幂次、增量率、衰减率、60fps归一化步长
+float2 _FoamAdvectionOffset;                     // 单步风向平流偏移（周期 UV）
 int _ResetFoam;                                  // 是否重置泡沫历史（1=首帧清零，0=延续上一帧历史）
 
 // ============================================================================
@@ -412,7 +415,11 @@ void CS_AssembleOceanMaps(uint3 id : SV_DispatchThreadID)
     float compression = max(0.0f, _FoamBias - pow(saturate(jacobian), _FoamPower));
 
     // 时域泡沫演化：上一帧泡沫按指数衰减，再叠加本帧波峰压缩新产生的泡沫
-    float previousFoam = _ResetFoam == 0 ? _FoamHistory[id.xy] : 0.0f;
+    float2 uv = (float2(id.xy) + 0.5f) / (float)_Resolution;
+    float2 advectedUV = uv - _FoamAdvectionOffset;
+    float previousFoam = _ResetFoam == 0
+        ? _FoamHistoryInput.SampleLevel(sampler_FoamHistoryInput, advectedUV, 0).r
+        : 0.0f;
     float foam = saturate(previousFoam * exp(-_FoamDecayRate * _FoamStep)
         + _FoamAdd * compression * _FoamStep);
     _FoamHistory[id.xy] = foam;

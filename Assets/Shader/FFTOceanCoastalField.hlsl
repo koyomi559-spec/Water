@@ -58,6 +58,24 @@ float EvaluateCoastalSwash(float depth, float sdf, float coastPhase, float wavel
     return amplitude * ribbon;
 }
 
+float CoastalHash21(float2 cell)
+{
+    float3 hash = frac(cell.xyx * 0.1031);
+    hash += dot(hash, hash.yzx + 33.33);
+    return frac((hash.x + hash.y) * hash.z);
+}
+
+float CoastalValueNoise(float2 p)
+{
+    float2 cell = floor(p);
+    float2 blend = frac(p);
+    blend = blend * blend * (3.0 - 2.0 * blend);
+    float lower = lerp(CoastalHash21(cell), CoastalHash21(cell + float2(1.0, 0.0)), blend.x);
+    float upper = lerp(CoastalHash21(cell + float2(0.0, 1.0)),
+        CoastalHash21(cell + float2(1.0, 1.0)), blend.x);
+    return lerp(lower, upper, blend.y);
+}
+
 OceanCoastalWave EvaluateCoastalBreakerAndSwash(float2 worldXZ, float simTime, OceanCoastalSample field)
 {
     OceanCoastalWave wave = (OceanCoastalWave)0;
@@ -93,7 +111,8 @@ OceanCoastalWave EvaluateCoastalBreakerAndSwash(float2 worldXZ, float simTime, O
     // follows shallow-water c ~ sqrt(g * h), with a finite minimum at the waterline.
     const float minimumSpeedRatio = 0.28;
     float speedRatio = sqrt(lerp(minimumSpeedRatio * minimumSpeedRatio, 1.0, saturate(effectiveDepth / dampDepth)));
-    float phaseDistance = -2.0 * max(0.0, field.sdf) / (minimumSpeedRatio + speedRatio);
+    float shoreWarp = (CoastalValueNoise(worldXZ * 0.085 + float2(3.1, 7.7)) - 0.5) * 2.8;
+    float phaseDistance = -2.0 * max(0.0, field.sdf + shoreWarp) / (minimumSpeedRatio + speedRatio);
     float horizontal = 0.0;
     float vertical = 0.0;
     float slope = 0.0;
@@ -132,7 +151,11 @@ OceanCoastalWave EvaluateCoastalBreakerAndSwash(float2 worldXZ, float simTime, O
     float2 offsetXZ = field.inwardNormalXZ * horizontal;
     wave.displacementWS = float3(offsetXZ.x, vertical + wave.swashHeight, offsetXZ.y);
     wave.highFreqSlope = field.inwardNormalXZ * slope;
-    wave.breakerFoam = saturate(wave.breakerFoam * 0.65 + swashLip * 0.42);
+    float2 breakupPos = worldXZ * 0.16 - field.inwardNormalXZ * (simTime * 0.25);
+    float breakupNoise = CoastalValueNoise(breakupPos) * 0.65
+        + CoastalValueNoise(worldXZ * 0.37 + float2(7.3, 11.9)) * 0.35;
+    float foamBreakup = smoothstep(0.18, 0.82, breakupNoise);
+    wave.breakerFoam = saturate((wave.breakerFoam * 0.65 + swashLip * 0.42) * lerp(0.20, 1.15, foamBreakup));
     return wave;
 }
 
