@@ -70,11 +70,15 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _AmbientScatter: 0.34
+    - _AmbientScatter: 0.38
+    - _CapillaryCatsPawScale: 24
+    - _CapillaryCatsPawStrength: 0.35
     - _CapillaryDistance: 55
-    - _CapillaryNormalStrength: 0.24
+    - _CapillaryFoamDamp: 0.85
+    - _CapillaryNormalStrength: 0.28
     - _CapillarySpeed: 0.45
     - _CapillaryTiling: 3.2
+    - _CapillaryTroughDamp: 0.55
     - _CausticsChromaticSplit: 0.032
     - _CausticsDepthFade: 4.8
     - _CausticsDistance: 65
@@ -83,7 +87,7 @@ Material:
     - _CausticsStrength: 1.15
     - _ContactFoam: 0.78
     - _ContactWidth: 1.05
-    - _CrestScatter: 0.68
+    - _CrestScatter: 0.75
     - _DebugMode: 0
     - _DebugSubMode: 0
     - _DetailDistance: 360
@@ -94,14 +98,15 @@ Material:
     - _FoamDistance: 300
     - _FoamEdgeSoftness: 0.18
     - _FoamFlowSpeed: 0.03
-    - _FoamOpacity: 0.48
+    - _FoamOpacity: 0.28
     - _FoamRoughness: 0.42
     - _FoamShadowFloor: 0.27
     - _FoamSunDesaturation: 0.35
-    - _FogDistance: 420
+    - _FogDistance: 520
     - _LightScatter: 0.14
-    - _NormalStrength: 1.28
+    - _NormalStrength: 1.05
     - _NormalVariation: 0.45
+    - _PlanarCapillaryScale: 0.4
     - _PlanarReflectionBlend: 1
     - _PlanarReflectionDistortion: 0.04
     - _PlanarReflectionEdgeFade: 0.08
@@ -109,34 +114,35 @@ Material:
     - _RainRippleStrength: 0
     - _ReceiveShadows: 1
     - _ReflectionStrength: 1.05
-    - _RefractionDepthScale: 2.1
+    - _RefractionCapillaryScale: 0.15
+    - _RefractionDepthScale: 4.2
     - _RefractionStrength: 0.042
-    - _Roughness: 0.095
+    - _Roughness: 0.085
     - _ScatterShadowFloor: 0.23
     - _SkyProbeBlend: 0.32
     - _SparkleRoughness: 0.032
-    - _SparkleStrength: 0.78
+    - _SparkleStrength: 0.85
     - _SunAtmosphereGlow: 1
-    - _SunSpecular: 1.12
+    - _SunSpecular: 1.05
     - _TroughAODepth: 2.6
-    - _TroughAOStrength: 0.42
+    - _TroughAOStrength: 0.22
     - _UseCloudShadow: 1
     - _UseFoamDetail: 1
     - _UsePlanarReflection: 1
     - _UseRefraction: 1
     - _VarianceRoughnessStrength: 0.48
-    - _ViewScatter: 0.54
+    - _ViewScatter: 0.58
     m_Colors:
     - _BandTexelOffset: {r: 0, g: 0, b: 0, a: 0}
     - _BandTiling: {r: 0, g: 0, b: 0, a: 0}
     - _BandWeight: {r: 0, g: 0, b: 0, a: 0}
-    - _CrestColor: {r: 0.045, g: 0.44, b: 0.4, a: 1}
+    - _CrestColor: {r: 0.075, g: 0.56, b: 0.52, a: 1}
     - _FoamColor: {r: 0.92, g: 0.96, b: 0.99, a: 1}
     - _FoamWindDirection: {r: -0.31, g: -0.95, b: 2.4, a: 0.58}
     - _GridCenter: {r: 0, g: 0, b: 0, a: 0}
-    - _HorizonColor: {r: 0.54, g: 0.67, b: 0.78, a: 1}
-    - _RefractionAbsorption: {r: 0.72, g: 0.28, b: 0.16, a: 1}
-    - _ScatterColor: {r: 0.024, g: 0.215, b: 0.345, a: 1}
+    - _HorizonColor: {r: 0.62, g: 0.82, b: 0.94, a: 1}
+    - _RefractionAbsorption: {r: 0.52, g: 0.18, b: 0.1, a: 1}
+    - _ScatterColor: {r: 0.032, g: 0.27, b: 0.42, a: 1}
     - _SubsurfaceFoamColor: {r: 0.2, g: 0.56, b: 0.6, a: 1}
-    - _ZenithColor: {r: 0.035, g: 0.15, b: 0.36, a: 1}
+    - _ZenithColor: {r: 0.07, g: 0.32, b: 0.72, a: 1}
   m_BuildTextureStacks: []
