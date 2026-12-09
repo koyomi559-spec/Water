@@ -108,8 +108,8 @@ public sealed class OceanCausticsAndWetnessEditModeTests
         Assert.That(coastal.shader.isSupported, Is.True);
         Assert.That(ShaderUtil.ShaderHasError(coastal.shader), Is.False,
             string.Join(Environment.NewLine, ShaderUtil.GetShaderMessages(coastal.shader).Select(message => message.message)));
-        Assert.That(coastal.passCount, Is.EqualTo(4));
-        foreach (string pass in new[] { "UniversalForward", "ShadowCaster", "DepthOnly", "DepthNormals" })
+        Assert.That(coastal.passCount, Is.EqualTo(5));
+        foreach (string pass in new[] { "UniversalForward", "ShadowCaster", "DepthOnly", "DepthNormals", "MotionVectors" })
             Assert.That(coastal.FindPass(pass), Is.GreaterThanOrEqualTo(0), pass);
     }
 

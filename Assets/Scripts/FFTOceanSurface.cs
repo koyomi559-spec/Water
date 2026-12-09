@@ -20,6 +20,12 @@ public sealed class FFTOceanSurface : MonoBehaviour
     /// <summary>支持叠加的海洋频段数量上限（4 层多尺度级联波浪）。</summary>
     private const int BandCount = 4;
 
+    private static readonly List<FFTOceanSurface> activeSurfaces = new List<FFTOceanSurface>();
+
+    internal static IReadOnlyList<FFTOceanSurface> ActiveSurfaces => activeSurfaces;
+    internal MeshRenderer CachedMeshRenderer => meshRenderer;
+    internal bool HasOceanMesh => oceanMesh != null;
+
     private const float MinimumWaveHeightScale = 0.35f;
 
     /// <summary>径向网格指数拉伸系数：越大则近处顶点越密、远处跨度增长越快。</summary>
@@ -165,6 +171,8 @@ public sealed class FFTOceanSurface : MonoBehaviour
         propertiesApplied = false;
         if (spectrumPreset != null)
             BandWeights = spectrumPreset.bandWeights;
+        if (!activeSurfaces.Contains(this))
+            activeSurfaces.Add(this);
         RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
     }
 
@@ -524,6 +532,7 @@ public sealed class FFTOceanSurface : MonoBehaviour
     /// </summary>
     private void OnDisable()
     {
+        activeSurfaces.Remove(this);
         RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
         if (sharedGlobalsOwner == this)
         {

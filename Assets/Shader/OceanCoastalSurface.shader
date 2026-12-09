@@ -213,5 +213,76 @@ Shader "Water/Coastal Surface"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthNormalsPass.hlsl"
             ENDHLSL
         }
+
+        Pass
+        {
+            Name "MotionVectors"
+            Tags { "LightMode" = "MotionVectors" }
+
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex CoastalMotionVertex
+            #pragma fragment CoastalMotionFragment
+            #pragma multi_compile_instancing
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/UnityInput.hlsl"
+
+            struct CoastalMotionAttributes
+            {
+                float3 positionOS : POSITION;
+                float3 positionOld : TEXCOORD4;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct CoastalMotionVaryings
+            {
+                float4 positionCS : SV_POSITION;
+                float4 positionCSNoJitter : TEXCOORD0;
+                float4 previousPositionCSNoJitter : TEXCOORD1;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            CoastalMotionVaryings CoastalMotionVertex(CoastalMotionAttributes input)
+            {
+                CoastalMotionVaryings output;
+                UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_TRANSFER_INSTANCE_ID(input, output);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
+
+                output.positionCS = GetVertexPositionInputs(input.positionOS).positionCS;
+                // Match the URP object motion-vector depth bias.
+                #if defined(UNITY_REVERSED_Z)
+                    output.positionCS.z -= unity_MotionVectorsParams.z * output.positionCS.w;
+                #else
+                    output.positionCS.z += unity_MotionVectorsParams.z * output.positionCS.w;
+                #endif
+
+                float4 curPos = float4(input.positionOS, 1.0);
+                output.positionCSNoJitter = mul(_NonJitteredViewProjMatrix, mul(UNITY_MATRIX_M, curPos));
+                float4 prevPos = (unity_MotionVectorsParams.x == 1.0) ? float4(input.positionOld, 1.0) : curPos;
+                output.previousPositionCSNoJitter = mul(_PrevViewProjMatrix, mul(UNITY_PREV_MATRIX_M, prevPos));
+                return output;
+            }
+
+            half4 CoastalMotionFragment(CoastalMotionVaryings input) : SV_Target
+            {
+                UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+                if (unity_MotionVectorsParams.y == 0.0)
+                    return half4(0.0h, 0.0h, 0.0h, 0.0h);
+
+                float2 posNDC = input.positionCSNoJitter.xy * rcp(input.positionCSNoJitter.w);
+                float2 prevPosNDC = input.previousPositionCSNoJitter.xy * rcp(input.previousPositionCSNoJitter.w);
+                half2 velocity = (half2)(posNDC - prevPosNDC);
+                #if UNITY_UV_STARTS_AT_TOP
+                    velocity.y = -velocity.y;
+                #endif
+                velocity *= 0.5h;
+                return half4(velocity, 0.0h, 0.0h);
+            }
+            ENDHLSL
+        }
     }
 }
