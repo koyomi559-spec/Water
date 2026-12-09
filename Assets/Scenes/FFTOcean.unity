@@ -451,6 +451,7 @@ MonoBehaviour:
   foamPower: 2
   foamAdd: 0.08
   foamDecayRate: 0.075
+  foamAdvectionFactor: 0.08
   packedSpectrum: {fileID: 0}
   displacementAndFoam: {fileID: 0}
   slopeAndJacobian: {fileID: 0}
@@ -528,6 +529,10 @@ MonoBehaviour:
   rings: 192
   sectors: 256
   radius: 1200
+  causticsCompute: {fileID: 7200000, guid: 6f8f952828897d04297846319289d40d, type: 3}
+  causticsFocusDepth: 1.1
+  causticsSlopeScale: 0.85
+  enablePhysicalCaustics: 1
 --- !u!114 &247083890
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -582,6 +587,7 @@ MonoBehaviour:
   foamPower: 2
   foamAdd: 0.06
   foamDecayRate: 0.075
+  foamAdvectionFactor: 0.08
   packedSpectrum: {fileID: 0}
   displacementAndFoam: {fileID: 0}
   slopeAndJacobian: {fileID: 0}
@@ -640,6 +646,7 @@ MonoBehaviour:
   foamPower: 2
   foamAdd: 0.03
   foamDecayRate: 0.075
+  foamAdvectionFactor: 0.08
   packedSpectrum: {fileID: 0}
   displacementAndFoam: {fileID: 0}
   slopeAndJacobian: {fileID: 0}
@@ -698,6 +705,7 @@ MonoBehaviour:
   foamPower: 2
   foamAdd: 0.02
   foamDecayRate: 0.075
+  foamAdvectionFactor: 0.08
   packedSpectrum: {fileID: 0}
   displacementAndFoam: {fileID: 0}
   slopeAndJacobian: {fileID: 0}

@@ -1,0 +1,68 @@
+#pragma kernel CS_ClearCaustics
+#pragma kernel CS_SplatCaustics
+#pragma kernel CS_ResolveCaustics
+
+Texture2D<float4> _CausticsSlopeTex;
+SamplerState sampler_LinearRepeat;
+RWStructuredBuffer<uint> _CausticsAccum;
+RWTexture2D<float> _CausticsOut;
+float _CausticsFocusDepth;
+float _CausticsSlopeScale;
+float _CausticsPatchLength;
+
+static const uint kFixedScale = 1024u;
+
+uint CausticsIndex(int2 texel)
+{
+    uint2 wrapped = (uint2)texel & 255u;
+    return wrapped.y * 256u + wrapped.x;
+}
+
+[numthreads(8, 8, 1)]
+void CS_ClearCaustics(uint3 id : SV_DispatchThreadID)
+{
+    _CausticsAccum[id.y * 256u + id.x] = 0u;
+}
+
+[numthreads(8, 8, 1)]
+void CS_SplatCaustics(uint3 id : SV_DispatchThreadID)
+{
+    float2 uv = (float2(id.xy) + 0.5) / 256.0;
+    float2 slope = _CausticsSlopeTex.SampleLevel(sampler_LinearRepeat, uv, 2.0).rg;
+    slope *= _CausticsSlopeScale;
+    slope *= rcp(1.0 + length(slope) * 0.45);
+
+    float2 hitPos = float2(id.xy) + slope * (_CausticsFocusDepth * 0.333
+        * (256.0 / max(0.5, _CausticsPatchLength)));
+    int2 baseTexel = (int2)floor(hitPos);
+    float2 f = frac(hitPos);
+    float2 invF = 1.0 - f;
+    uint w00 = (uint)(kFixedScale * invF.x * invF.y);
+    uint w10 = (uint)(kFixedScale * f.x * invF.y);
+    uint w01 = (uint)(kFixedScale * invF.x * f.y);
+    uint w11 = kFixedScale - min(kFixedScale, w00 + w10 + w01);
+
+    InterlockedAdd(_CausticsAccum[CausticsIndex(baseTexel)], w00);
+    InterlockedAdd(_CausticsAccum[CausticsIndex(baseTexel + int2(1, 0))], w10);
+    InterlockedAdd(_CausticsAccum[CausticsIndex(baseTexel + int2(0, 1))], w01);
+    InterlockedAdd(_CausticsAccum[CausticsIndex(baseTexel + int2(1, 1))], w11);
+}
+
+[numthreads(8, 8, 1)]
+void CS_ResolveCaustics(uint3 id : SV_DispatchThreadID)
+{
+    int2 texel = (int2)id.xy;
+    uint weightedSum = 0u;
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            uint weight = (uint)((2 - abs(x)) * (2 - abs(y)));
+            weightedSum += weight * _CausticsAccum[CausticsIndex(texel + int2(x, y))];
+        }
+    }
+    float flux = (float)weightedSum / (16.0 * 1024.0);
+    _CausticsOut[id.xy] = min(flux, 8.0);
+}

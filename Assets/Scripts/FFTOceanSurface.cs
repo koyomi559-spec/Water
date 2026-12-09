@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using Water.Ocean;
 
@@ -58,6 +59,17 @@ public sealed class FFTOceanSurface : MonoBehaviour
     private static readonly int MainDisplacementId = Shader.PropertyToID("_OceanMainDisplacementTex");
     private static readonly int MainWaveParamsId = Shader.PropertyToID("_OceanMainWaveParams");
     private static readonly int WaveHeightScaleId = Shader.PropertyToID("_OceanWaveHeightScale");
+    private static readonly int CausticsTextureId = Shader.PropertyToID("_OceanCausticsTex");
+    private static readonly int CausticsParamsId = Shader.PropertyToID("_OceanCausticsParams");
+    private static readonly int CausticsSlopeId = Shader.PropertyToID("_CausticsSlopeTex");
+    private static readonly int CausticsAccumId = Shader.PropertyToID("_CausticsAccum");
+    private static readonly int CausticsOutputId = Shader.PropertyToID("_CausticsOut");
+    private static readonly int CausticsFocusDepthId = Shader.PropertyToID("_CausticsFocusDepth");
+    private static readonly int CausticsSlopeScaleId = Shader.PropertyToID("_CausticsSlopeScale");
+    private static readonly int CausticsPatchLengthId = Shader.PropertyToID("_CausticsPatchLength");
+    private const int CausticsSize = 256;
+    private const int CausticsGroups = CausticsSize / 8;
+    private const GraphicsFormat CausticsFormat = GraphicsFormat.R16_SFloat;
 
     private static FFTOceanSurface sharedGlobalsOwner;
 
@@ -119,6 +131,28 @@ public sealed class FFTOceanSurface : MonoBehaviour
 
     /// <summary>记录上一次已绑定的 4 张坡度/泡沫贴图引用。</summary>
     private readonly Texture[] boundSlopes = new Texture[BandCount];
+
+    [SerializeField] private ComputeShader causticsCompute;
+    [SerializeField, Range(0.5f, 6.0f)] private float causticsFocusDepth = 2.2f;
+    [SerializeField, Range(0.25f, 3.0f)] private float causticsSlopeScale = 1.0f;
+    [SerializeField] private bool enablePhysicalCaustics = true;
+
+    public ComputeShader CausticsCompute
+    {
+        get => causticsCompute;
+        set => causticsCompute = value;
+    }
+
+    public RenderTexture CausticsTexture => causticsTexture;
+    public bool HasPhysicalCaustics => causticsTexture != null && causticsTexture.IsCreated();
+
+    private RenderTexture causticsTexture;
+    private ComputeBuffer causticsAccumBuffer;
+    private ComputeShader cachedCausticsCompute;
+    private int clearCausticsKernel, splatCausticsKernel, resolveCausticsKernel;
+    private RenderTexture causticsSourceSlope;
+    private double causticsSourceTime;
+    private Vector3 causticsSourceSettings;
 
     /// <summary>
     /// 组件启用时缓存渲染组件、准备属性块，并强制下一帧完整同步一次材质属性。
@@ -209,6 +243,7 @@ public sealed class FFTOceanSurface : MonoBehaviour
         bool changed = false;
         Vector4 tiling = Vector4.zero, texelOffset = Vector4.zero, weights = Vector4.zero;
         InitialSpectrumGenerator firstReadyBand = null;
+        InitialSpectrumGenerator causticsBand = null;
         float waveHeightSquared = 0f;
         for (int i = 0; i < BandCount; i++)
         {
@@ -231,6 +266,7 @@ public sealed class FFTOceanSurface : MonoBehaviour
             texelOffset[i] = 0.5f / displacement.width;
             weights[i] = Mathf.Max(0f, bandWeights[i]);
             firstReadyBand ??= band;
+            causticsBand = band;
             if (weights[i] > 0f)
                 waveHeightSquared += EvaluateWaveHeightSquared(band, weights[i]);
         }
@@ -244,11 +280,111 @@ public sealed class FFTOceanSurface : MonoBehaviour
             : Vector4.zero);
         float waveHeight = float.IsFinite(waveHeightSquared) ? Mathf.Sqrt(waveHeightSquared) : 0f;
         Shader.SetGlobalFloat(WaveHeightScaleId, Mathf.Max(MinimumWaveHeightScale, waveHeight));
+        UpdateCaustics(causticsBand);
         sharedGlobalsOwner = this;
 
         changed |= BindVector(TilingId, tiling, ref appliedTiling);
         changed |= BindVector(TexelOffsetId, texelOffset, ref appliedTexelOffset);
         return BindVector(WeightId, weights, ref appliedWeights) || changed;
+    }
+
+    private void UpdateCaustics(InitialSpectrumGenerator sourceBand)
+    {
+        if (!enablePhysicalCaustics || causticsCompute == null || sourceBand == null
+            || !SystemInfo.supportsComputeShaders ||
+            !SystemInfo.IsFormatSupported(CausticsFormat, FormatUsage.LoadStore))
+        {
+            ClearCausticsGlobals();
+            ReleaseCaustics();
+            return;
+        }
+
+        if (!HasPhysicalCaustics)
+        {
+            ReleaseCaustics();
+            var descriptor = new RenderTextureDescriptor(CausticsSize, CausticsSize, CausticsFormat, 0)
+            {
+                enableRandomWrite = true,
+                useMipMap = true,
+                autoGenerateMips = false
+            };
+            causticsTexture = new RenderTexture(descriptor)
+            {
+                name = "Ocean Caustics",
+                filterMode = FilterMode.Trilinear,
+                wrapMode = TextureWrapMode.Repeat,
+                anisoLevel = 8,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            if (!causticsTexture.Create())
+            {
+                ClearCausticsGlobals();
+                ReleaseCaustics();
+                return;
+            }
+
+            causticsAccumBuffer = new ComputeBuffer(CausticsSize * CausticsSize, sizeof(uint));
+        }
+
+        bool shaderChanged = cachedCausticsCompute != causticsCompute;
+        if (shaderChanged)
+        {
+            clearCausticsKernel = causticsCompute.FindKernel("CS_ClearCaustics");
+            splatCausticsKernel = causticsCompute.FindKernel("CS_SplatCaustics");
+            resolveCausticsKernel = causticsCompute.FindKernel("CS_ResolveCaustics");
+        }
+
+        RenderTexture slope = sourceBand.SlopeAndJacobian;
+        double time = sourceBand.SimulationTime;
+        var settings = new Vector3(Mathf.Clamp(causticsFocusDepth, 0.5f, 6f),
+            Mathf.Clamp(causticsSlopeScale, 0.25f, 3f), sourceBand.GeneratedLengthScale);
+        if (shaderChanged || causticsSourceSlope != slope || !causticsSourceTime.Equals(time)
+            || !causticsSourceSettings.Equals(settings))
+        {
+            causticsCompute.SetFloat(CausticsFocusDepthId, settings.x);
+            causticsCompute.SetFloat(CausticsSlopeScaleId, settings.y);
+            causticsCompute.SetFloat(CausticsPatchLengthId, settings.z);
+            causticsCompute.SetTexture(splatCausticsKernel, CausticsSlopeId, slope);
+            causticsCompute.SetBuffer(clearCausticsKernel, CausticsAccumId, causticsAccumBuffer);
+            causticsCompute.SetBuffer(splatCausticsKernel, CausticsAccumId, causticsAccumBuffer);
+            causticsCompute.SetBuffer(resolveCausticsKernel, CausticsAccumId, causticsAccumBuffer);
+            causticsCompute.SetTexture(resolveCausticsKernel, CausticsOutputId, causticsTexture);
+            causticsCompute.Dispatch(clearCausticsKernel, CausticsGroups, CausticsGroups, 1);
+            causticsCompute.Dispatch(splatCausticsKernel, CausticsGroups, CausticsGroups, 1);
+            causticsCompute.Dispatch(resolveCausticsKernel, CausticsGroups, CausticsGroups, 1);
+            causticsTexture.GenerateMips();
+
+            cachedCausticsCompute = causticsCompute;
+            causticsSourceSlope = slope;
+            causticsSourceTime = time;
+            causticsSourceSettings = settings;
+        }
+
+        Shader.SetGlobalTexture(CausticsTextureId, causticsTexture);
+        Shader.SetGlobalVector(CausticsParamsId, new Vector4(1f, 1f / settings.z, settings.x, CausticsSize));
+    }
+
+    private static void ClearCausticsGlobals()
+    {
+        Shader.SetGlobalTexture(CausticsTextureId, Texture2D.whiteTexture);
+        Shader.SetGlobalVector(CausticsParamsId, Vector4.zero);
+    }
+
+    private void ReleaseCaustics()
+    {
+        causticsAccumBuffer?.Release();
+        causticsAccumBuffer = null;
+        cachedCausticsCompute = null;
+        causticsSourceSlope = null;
+        if (causticsTexture == null)
+            return;
+
+        causticsTexture.Release();
+        if (Application.IsPlaying(gameObject))
+            Destroy(causticsTexture);
+        else
+            DestroyImmediate(causticsTexture);
+        causticsTexture = null;
     }
 
     private static Vector4 GetWindDirection(InitialSpectrumGenerator mainBand)
@@ -396,9 +532,11 @@ public sealed class FFTOceanSurface : MonoBehaviour
             Shader.SetGlobalTexture(MainDisplacementId, Texture2D.blackTexture);
             Shader.SetGlobalVector(MainWaveParamsId, Vector4.zero);
             Shader.SetGlobalFloat(WaveHeightScaleId, MinimumWaveHeightScale);
+            ClearCausticsGlobals();
             sharedGlobalsOwner = null;
         }
 
+        ReleaseCaustics();
         ReleaseMesh();
         System.Array.Clear(boundDisplacements, 0, boundDisplacements.Length);
         System.Array.Clear(boundSlopes, 0, boundSlopes.Length);

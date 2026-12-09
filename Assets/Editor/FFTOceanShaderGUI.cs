@@ -91,7 +91,8 @@ namespace Water.Editor
             ("FoamThreeLayers", 3, 1),
             ("FoamMicroNormal", 3, 2),
             ("DualPassTrans", 6, 2),
-            ("RefractGuardMask", 6, 3)
+            ("RefractGuardMask", 6, 3),
+            ("CausticsRawSplat", 6, 4)
         };
 
         private static readonly string[] DebugViewLabels = DebugModeLabels

@@ -186,6 +186,8 @@ Shader "Water/FFT Ocean"
             TEXTURE2D(_OceanSlope1);
             TEXTURE2D(_OceanSlope2);
             TEXTURE2D(_OceanSlope3);
+            TEXTURE2D(_OceanCausticsTex);
+            float4 _OceanCausticsParams; // x = active, y = invPatchLength, z = focusDepth, w = resolution
 
             TEXTURE2D_ARRAY(_OceanCapillaryArray);
             SAMPLER(sampler_OceanCapillaryArray);
@@ -310,7 +312,7 @@ Shader "Water/FFT Ocean"
             float OceanSimulationTime()
             {
                 // A ready FFT band supplies the clock, including an explicit simulation time of zero.
-                return any(_BandTiling > 0.0) ? _OceanSimulationTime : _Time.y;
+                return any(_BandTiling > 0.0) ? _OceanSimulationTime : _TimeParameters.x;
             }
 
             float ResolveOceanWaveHeightScale()
@@ -923,89 +925,73 @@ Shader "Water/FFT Ocean"
                     (half)saturate(_RefractionSunAbsorption));
             }
 
-            float2 HashCausticsCell(float2 cell)
+            float EvaluateCausticsFloorShadow(float3 floorPosWS, Light sun, half cloudVisibility)
             {
-                float3 hash = frac(cell.xyx * float3(0.1031, 0.1030, 0.0973));
-                hash += dot(hash, hash.yzx + 33.33);
-                return frac((hash.xx + hash.yz) * hash.zy);
+                return MainLightRealtimeShadow(TransformWorldToShadowCoord(floorPosWS))
+                    * sun.distanceAttenuation * cloudVisibility;
             }
 
-            float EvaluateCausticsRidge(float2 uv, float filterWidth)
+            float2 ProjectCausticsUV(float3 floorPosWS, float3 refractedSun, float verticalDepth, float2 macroSlope)
             {
-                float2 cell = floor(uv);
-                float2 local = frac(uv);
-                float nearest = 8.0;
-                float secondNearest = 8.0;
-                [unroll]
-                for (int y = -1; y <= 1; ++y)
-                {
-                    [unroll]
-                    for (int x = -1; x <= 1; ++x)
-                    {
-                        float2 offset = float2(x, y);
-                        float2 seed = lerp(0.2, 0.8, HashCausticsCell(cell + offset));
-                        float2 delta = offset + seed - local;
-                        float distSq = dot(delta, delta);
-                        secondNearest = min(secondNearest, max(nearest, distSq));
-                        nearest = min(nearest, distSq);
-                    }
-                }
-
-                // F2 - F1 is zero where neighboring cells meet.
-                float edge = sqrt(secondNearest) - sqrt(nearest);
-                float edgeWidth = clamp(filterWidth * 0.75, 0.0, 0.32);
-                float ridge = 1.0 - smoothstep(0.015, 0.15 + edgeWidth, edge);
-                return ridge * rcp(1.0 + filterWidth * filterWidth * 3.5);
+                float2 projXZ = floorPosWS.xz - refractedSun.xz * (verticalDepth / max(0.25, -refractedSun.y))
+                    + macroSlope * (0.22 * saturate(verticalDepth * 0.5));
+                return projXZ * (_CausticsScale * _OceanCausticsParams.y * 1.15);
             }
 
-            half3 EvaluateUnderwaterCaustics(float3 floorPosWS, float uvFilter, float floorUpMask, float safeDepth,
-                float validMask, float3 waterPosWS, float2 macroSlope, float distanceWS, float foam,
-                Light sun, float directVisibility)
+            half3 EvaluateUnderwaterCaustics(float3 floorPosWS, float2 floorDx, float2 floorDy, float uvFilter,
+                float3 floorNormalApprox, float safeDepth, float validMask, float3 waterPosWS, float2 macroSlope,
+                float distanceWS, float foam, Light sun, half cloudVisibility, out float causticsMask)
             {
-                half3 caustics = half3(0.0, 0.0, 0.0);
+                half3 causticsRGB = half3(0.0, 0.0, 0.0);
+                float weight = 0.0;
                 UNITY_BRANCH
-                if (validMask > 0.5 && _CausticsStrength > 0.0001 && safeDepth > 0.002
-                    && distanceWS < _CausticsDistance * 4.5)
+                if (validMask > 0.5 && safeDepth > 0.002 && _CausticsStrength > 0.0001
+                    && _OceanCausticsParams.x > 0.5)
                 {
                     float verticalDepth = max(0.0, waterPosWS.y - floorPosWS.y);
-                    float shallowEntry = smoothstep(0.02, 0.25, safeDepth);
-                    float belowSurfaceMask = smoothstep(0.04, -0.12, floorPosWS.y - waterPosWS.y);
-                    // A positive eye-depth gap can still hit the dry part of an object along the refracted ray.
-                    belowSurfaceMask *= smoothstep(0.0, 0.04, verticalDepth);
-                    float depthAtten = exp(-safeDepth / max(0.35, _CausticsDepthFade));
+                    float3 sunDir = normalize(sun.direction);
+                    float3 refractedSun = refract(-sunDir, float3(0.0, 1.0, 0.0), 1.0 / 1.333);
+                    float floorShadow = EvaluateCausticsFloorShadow(floorPosWS, sun, cloudVisibility);
+                    float floorSunFacing = saturate(dot(floorNormalApprox, -refractedSun));
+                    float facingWeight = smoothstep(0.04, 0.35, floorSunFacing);
+                    float shallowEntry = smoothstep(0.02, 0.22, verticalDepth);
+                    float belowSurfaceMask = smoothstep(0.04, -0.08, floorPosWS.y - waterPosWS.y)
+                        * smoothstep(0.0, 0.03, verticalDepth);
+                    float depthAtten = exp(-verticalDepth / max(0.35, _CausticsDepthFade));
                     float distFade = exp(-distanceWS / max(5.0, _CausticsDistance));
                     float foamBlock = 1.0 - saturate(foam * 1.35);
-                    float sunUp = smoothstep(0.02, 0.18, sun.direction.y);
-                    float strength = directVisibility * sunUp * shallowEntry * belowSurfaceMask
-                        * depthAtten * distFade * foamBlock * _CausticsStrength * lerp(0.25, 1.0, floorUpMask);
+                    float sunUp = smoothstep(0.02, 0.18, sunDir.y);
+                    weight = floorShadow * sunUp * shallowEntry * belowSurfaceMask
+                        * depthAtten * distFade * foamBlock * facingWeight;
 
                     UNITY_BRANCH
-                    if (strength > 0.0)
+                    if (weight > 0.0)
                     {
-                        float2 projXZ = floorPosWS.xz
-                            - sun.direction.xz * (verticalDepth / max(0.22, sun.direction.y))
-                            + macroSlope * (0.28 * saturate(verticalDepth * 0.5));
-                        float2 drift = float2(0.81, 0.59) * (_Time.y * _CausticsSpeed);
-                        float2 uv = projXZ * _CausticsScale;
+                        float2 drift = ResolveOceanWindDirectionXZ() * (OceanSimulationTime() * _CausticsSpeed * 0.08);
+                        float2 uv = ProjectCausticsUV(floorPosWS, refractedSun, verticalDepth, macroSlope);
                         float2 primaryUV = uv + drift;
-                        float2 sunXZ = sun.direction.xz;
-                        float2 split = sunXZ * rsqrt(max(dot(sunXZ, sunXZ), 1e-4))
-                            * _CausticsChromaticSplit;
-                        split *= rcp(1.0 + uvFilter * 4.0);
+                        float2 splitDir = normalize(refractedSun.xz + float2(1e-4, 0.0));
+                        float2 split = splitDir * (_CausticsChromaticSplit * saturate(verticalDepth / 0.85)
+                            * rcp(1.0 + uvFilter * 4.0));
+                        float blurScale = exp2(saturate((verticalDepth - 0.35) / max(0.5, _CausticsDepthFade)) * 2.4);
+                        float gradScale = _CausticsScale * _OceanCausticsParams.y * 1.15 * blurScale;
+                        float2 gradDx = floorDx * gradScale;
+                        float2 gradDy = floorDy * gradScale;
 
-                        // Rotate the secondary layer by 37 degrees and drift against the primary.
-                        const float2 rotation = float2(0.798636, 0.601815);
-                        float2 secondaryUV = float2(dot(uv, float2(rotation.x, -rotation.y)),
-                            dot(uv, rotation.yx)) * 1.37 - drift * 0.63 + float2(19.2, 7.4);
-                        float interference = EvaluateCausticsRidge(secondaryUV, uvFilter * 1.37);
-                        float3 spectrum = float3(EvaluateCausticsRidge(primaryUV - split, uvFilter),
-                            EvaluateCausticsRidge(primaryUV, uvFilter), EvaluateCausticsRidge(primaryUV + split, uvFilter));
-                        spectrum = spectrum * lerp(0.55, 1.0, interference) + 0.23 * interference;
-                        caustics = (half3)(spectrum * sun.color * strength);
+                        float r = SAMPLE_TEXTURE2D_GRAD(_OceanCausticsTex, sampler_OceanSlope0, primaryUV - split, gradDx, gradDy).r;
+                        float g = SAMPLE_TEXTURE2D_GRAD(_OceanCausticsTex, sampler_OceanSlope0, primaryUV, gradDx, gradDy).r;
+                        float b = SAMPLE_TEXTURE2D_GRAD(_OceanCausticsTex, sampler_OceanSlope0, primaryUV + split, gradDx, gradDy).r;
+
+                        // Rotate both the secondary UV and its footprint by 37 degrees.
+                        const float2x2 secondaryTransform = 0.43 * float2x2(0.798636, -0.601815, 0.601815, 0.798636);
+                        float2 secondaryUV = mul(secondaryTransform, uv) - drift * 0.63 + float2(19.2, 7.4);
+                        float sec = SAMPLE_TEXTURE2D_GRAD(_OceanCausticsTex, sampler_OceanSlope0, secondaryUV,
+                            mul(secondaryTransform, gradDx), mul(secondaryTransform, gradDy)).r;
+                        causticsRGB = (half3)(float3(r, g, b) * lerp(0.65, 1.35, saturate(sec * 0.85)));
                     }
                 }
-
-                return caustics;
+                causticsMask = weight;
+                return causticsRGB;
             }
             #endif
 
@@ -1016,7 +1002,7 @@ Shader "Water/FFT Ocean"
                 float3 view, float foam, float rainSplashCrown, float distanceWS,
             #if defined(_OCEAN_REFRACTION)
                 float3 refractedColor, half3 transmittance, half3 causticsRGB,
-                half3 sunTransmittance, float verticalDepth, float shallowMask,
+                half3 sunTransmittance, float verticalDepth, float shallowMask, float causticsWeight,
             #endif
                 float slopeVariance, Light sun, half cloudVisibility, float directVisibility, OceanAtmosphere atmosphere)
             {
@@ -1089,8 +1075,8 @@ Shader "Water/FFT Ocean"
                 deepBody = lerp(deepBody, lerp(shallowBody, deepBody, shallowToDeep), shallowMask);
 
                 float3 sunLitRefracted = refractedColor * sunTransmittance;
-                float3 litRefracted = sunLitRefracted * (1.0 + causticsRGB * 1.45)
-                    + causticsRGB * (0.03 * saturate(Luminance(sunLitRefracted) * 5.0));
+                float3 fluxGain = clamp(1.0 + (causticsRGB - 0.85) * (_CausticsStrength * 1.25), 0.62, 2.8);
+                float3 litRefracted = sunLitRefracted * lerp(1.0, fluxGain, causticsWeight);
                 float3 underwater = litRefracted * transmittance + deepBody * (1.0 - transmittance) + crestSSS;
             #else
                 float3 underwater = deepBody + crestSSS;
@@ -1251,7 +1237,6 @@ Shader "Water/FFT Ocean"
                 float2 safeUV = screenUV;
                 float safeDeviceDepth = rawSceneDeviceDepth;
                 float3 floorPosWS = rawFloorPosWS;
-                float safeDepth = 0.0;
                 float validMask = 0.0;
                 float refractWeight = 0.0;
                 float dryRejectHit = 0.0;
@@ -1340,15 +1325,21 @@ Shader "Water/FFT Ocean"
                 }
 
                 // Differentiate the selected floor in uniform control flow before caustics and debug branches.
-                float2 floorFootprint = fwidth(floorPosWS.xz) * _CausticsScale;
+                float3 floorDxWS = ddx(floorPosWS);
+                float3 floorDyWS = ddy(floorPosWS);
+                float jump = max(length(floorDxWS), length(floorDyWS));
+                float normalValid = 1.0 - smoothstep(0.6, 2.2, jump);
+                float3 rawFloorNormal = SafeNormalize(cross(floorDyWS, floorDxWS) + float3(0.0, 1e-4, 0.0));
+                rawFloorNormal = rawFloorNormal.y < 0.0 ? -rawFloorNormal : rawFloorNormal;
+                float3 floorNormalApprox = SafeNormalize(lerp(float3(0.0, 1.0, 0.0), rawFloorNormal, normalValid));
+                float2 floorDx = floorDxWS.xz;
+                float2 floorDy = floorDyWS.xz;
+                float2 floorFootprint = (abs(floorDx) + abs(floorDy)) * _CausticsScale;
                 float uvFilter = max(floorFootprint.x, floorFootprint.y);
-                float3 floorNormalApprox = SafeNormalize(cross(ddy(floorPosWS), ddx(floorPosWS))
-                    + float3(0.0, 1e-4, 0.0));
-                float floorUpMask = smoothstep(0.15, 0.55, abs(floorNormalApprox.y));
 
                 float euclideanDepth = validMask > 0.5 ? distance(input.positionWS, floorPosWS) : 0.0;
                 float verticalDepth = validMask > 0.5 ? max(0.0, input.positionWS.y - floorPosWS.y) : 0.0;
-                safeDepth = euclideanDepth;
+                float safeDepth = euclideanDepth;
                 float3 extinction = (_RefractionAbsorption.rgb * 4.0) / max(0.2, _RefractionDepthScale);
                 float maxClarityDepth = max(0.2, _RefractionDepthScale) * 2.6;
                 float depthEnvelope = 1.0 - smoothstep(maxClarityDepth * 0.55, maxClarityDepth, euclideanDepth);
@@ -1388,12 +1379,13 @@ Shader "Water/FFT Ocean"
                 if (_DebugSubMode >= 0.5 && _DebugSubMode < 1.5)
                 {
                 #if defined(_OCEAN_REFRACTION)
-                    Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
+                    Light sun = GetMainLight();
                     half cloudVisibility = SampleCloudTransmittance(input.positionWS, sun.direction);
-                    float directVisibility = sun.shadowAttenuation * sun.distanceAttenuation * cloudVisibility;
-                    half3 causticsRGB = EvaluateUnderwaterCaustics(floorPosWS, uvFilter, floorUpMask, safeDepth,
-                        validMask, input.positionWS, macroSlope, distanceWS, finalFoam, sun, directVisibility);
-                    return half4(causticsRGB, 1.0);
+                    float causticsWeight;
+                    half3 causticsRGB = EvaluateUnderwaterCaustics(floorPosWS, floorDx, floorDy, uvFilter,
+                        floorNormalApprox, safeDepth, validMask, input.positionWS, macroSlope, distanceWS, finalFoam,
+                        sun, cloudVisibility, causticsWeight);
+                    return half4(causticsRGB * (causticsWeight * saturate(_CausticsStrength)), 1.0);
                 #else
                     return half4(0.0, 0.03, 0.10, 1.0);
                 #endif
@@ -1413,6 +1405,27 @@ Shader "Water/FFT Ocean"
                 {
                 #if defined(_OCEAN_REFRACTION)
                     return half4(refractWeight, dryRejectHit, skyBorderMask, 1.0);
+                #else
+                    return half4(0.0, 0.03, 0.10, 1.0);
+                #endif
+                }
+                UNITY_BRANCH
+                if (_DebugSubMode >= 3.5 && _DebugSubMode < 4.5)
+                {
+                #if defined(_OCEAN_REFRACTION)
+                    if (validMask <= 0.5 || _OceanCausticsParams.x <= 0.5)
+                        return half4(0.0, 0.0, 0.0, 1.0);
+
+                    Light sun = GetMainLight();
+                    float3 sunDir = normalize(sun.direction);
+                    float3 refractedSun = refract(-sunDir, float3(0.0, 1.0, 0.0), 1.0 / 1.333);
+                    float2 uv = ProjectCausticsUV(floorPosWS, refractedSun, verticalDepth, macroSlope)
+                        + ResolveOceanWindDirectionXZ() * (OceanSimulationTime() * _CausticsSpeed * 0.08);
+                    float rawFlux = SAMPLE_TEXTURE2D_LOD(_OceanCausticsTex, sampler_OceanSlope0, uv, 0).r;
+                    half cloudVisibility = SampleCloudTransmittance(input.positionWS, sun.direction);
+                    float floorShadow = EvaluateCausticsFloorShadow(floorPosWS, sun, cloudVisibility);
+                    float floorSunFacing = saturate(dot(floorNormalApprox, -refractedSun));
+                    return half4(saturate(rawFlux * 0.5), floorShadow, floorSunFacing, 1.0);
                 #else
                     return half4(0.0, 0.03, 0.10, 1.0);
                 #endif
@@ -1463,9 +1476,11 @@ Shader "Water/FFT Ocean"
                 half cloudVisibility = SampleCloudTransmittance(input.positionWS, sun.direction);
                 float directVisibility = sun.shadowAttenuation * sun.distanceAttenuation * cloudVisibility;
             #if defined(_OCEAN_REFRACTION)
-                half3 causticsRGB = EvaluateUnderwaterCaustics(floorPosWS, uvFilter, floorUpMask, safeDepth,
-                    validMask, input.positionWS, macroSlope, distanceWS, finalFoam, sun, directVisibility)
-                    * (half)skyBorderMask;
+                float causticsWeight;
+                half3 causticsRGB = EvaluateUnderwaterCaustics(floorPosWS, floorDx, floorDy, uvFilter,
+                    floorNormalApprox, safeDepth, validMask, input.positionWS, macroSlope, distanceWS, finalFoam,
+                    sun, cloudVisibility, causticsWeight);
+                causticsWeight *= skyBorderMask;
             #endif
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
             #if defined(_OCEAN_REFRACTION)
@@ -1483,7 +1498,7 @@ Shader "Water/FFT Ocean"
                 float3 water = EvaluateLitWater(input, screenUV, normal, normalDx, normalDy, planarNormal, macroNormal,
                     foamLayers, foamNormal, view, foamLayers.finalFoam, rain.splashCrown, distanceWS,
             #if defined(_OCEAN_REFRACTION)
-                    refractedColor, transmittance, causticsRGB, sunTransmittance, verticalDepth, shallowMask,
+                    refractedColor, transmittance, causticsRGB, sunTransmittance, verticalDepth, shallowMask, causticsWeight,
             #endif
                     surface.slopeVariance, sun, cloudVisibility, directVisibility, atmosphere);
             #if defined(_DEBUG_MODE_SCATTERSPLIT) || defined(_DEBUG_MODE_SPECULAR)

@@ -81,6 +81,8 @@ namespace Water.Ocean
         private const float DefaultTroughAOStrength = 0.38f;
         private const float DefaultRefractionDepthScale = 4.5f;
         private const float DefaultRefractionSunAbsorption = 0.85f;
+        private const float DefaultCausticsStrength = 1.15f;
+        private const float DefaultCausticsDepthFade = 4.8f;
         private static readonly Color DefaultRefractionAbsorption = new Color(0.42f, 0.16f, 0.08f, 1f);
         private static readonly Color DefaultShallowScatterColor = new Color(0.09f, 0.58f, 0.56f, 1f);
 
@@ -94,6 +96,8 @@ namespace Water.Ocean
         public Color refractionAbsorption = DefaultRefractionAbsorption;
         public Color shallowScatterColor = DefaultShallowScatterColor;
         [Range(0f, 1f)] public float refractionSunAbsorption = DefaultRefractionSunAbsorption;
+        [Range(0f, 3f)] public float causticsStrength = DefaultCausticsStrength;
+        [Range(0.5f, 16f)] public float causticsDepthFade = DefaultCausticsDepthFade;
 
         private static readonly int FoamOpacityId = Shader.PropertyToID("_FoamOpacity");
         private static readonly int NormalStrengthId = Shader.PropertyToID("_NormalStrength");
@@ -105,6 +109,8 @@ namespace Water.Ocean
         private static readonly int RefractionAbsorptionId = Shader.PropertyToID("_RefractionAbsorption");
         private static readonly int ShallowScatterColorId = Shader.PropertyToID("_ShallowScatterColor");
         private static readonly int RefractionSunAbsorptionId = Shader.PropertyToID("_RefractionSunAbsorption");
+        private static readonly int CausticsStrengthId = Shader.PropertyToID("_CausticsStrength");
+        private static readonly int CausticsDepthFadeId = Shader.PropertyToID("_CausticsDepthFade");
 
         public readonly struct RuntimeBlendState
         {
@@ -119,6 +125,8 @@ namespace Water.Ocean
             public Color RefractionAbsorption { get; }
             public Color ShallowScatterColor { get; }
             public float RefractionSunAbsorption { get; }
+            public float CausticsStrength { get; }
+            public float CausticsDepthFade { get; }
 
             internal RuntimeBlendState(Vector4 weights, float foam, float normal, float rain, float fog)
                 : this(weights, foam, normal, rain, fog, DefaultCapillaryNormalStrength, DefaultTroughAOStrength)
@@ -134,6 +142,14 @@ namespace Water.Ocean
 
             internal RuntimeBlendState(Vector4 weights, float foam, float normal, float rain, float fog,
                 float capillary, float troughAO, float depthScale, Color absorption, Color scatterColor, float sunAbsorption)
+                : this(weights, foam, normal, rain, fog, capillary, troughAO, depthScale, absorption, scatterColor,
+                    sunAbsorption, DefaultCausticsStrength, DefaultCausticsDepthFade)
+            {
+            }
+
+            internal RuntimeBlendState(Vector4 weights, float foam, float normal, float rain, float fog,
+                float capillary, float troughAO, float depthScale, Color absorption, Color scatterColor,
+                float sunAbsorption, float causticsStrength, float causticsDepthFade)
             {
                 BandWeights = Vector4.Max(weights, Vector4.zero);
                 FoamOpacity = foam;
@@ -146,6 +162,8 @@ namespace Water.Ocean
                 RefractionAbsorption = absorption;
                 ShallowScatterColor = scatterColor;
                 RefractionSunAbsorption = Mathf.Clamp01(sunAbsorption);
+                CausticsStrength = Mathf.Max(0f, causticsStrength);
+                CausticsDepthFade = Mathf.Max(0.5f, causticsDepthFade);
             }
         }
 
@@ -186,6 +204,8 @@ namespace Water.Ocean
                     preset.refractionAbsorption = new Color(0.54f, 0.24f, 0.14f, 1f);
                     preset.shallowScatterColor = new Color(0.06f, 0.36f, 0.40f, 1f);
                     preset.refractionSunAbsorption = 0.88f;
+                    preset.causticsStrength = 0.90f;
+                    preset.causticsDepthFade = 3.8f;
                     break;
                 case BuiltInOceanProfile.CrystalShallows:
                     preset.primaryWind.windSpeed = 7.5f;
@@ -204,6 +224,8 @@ namespace Water.Ocean
                     preset.refractionAbsorption = new Color(0.62f, 0.16f, 0.055f, 1f);
                     preset.shallowScatterColor = new Color(0.08f, 0.62f, 0.60f, 1f);
                     preset.refractionSunAbsorption = 0.85f;
+                    preset.causticsStrength = 1.35f;
+                    preset.causticsDepthFade = 5.2f;
                     break;
                 case BuiltInOceanProfile.NordicStorm:
                     preset.primaryWind.windSpeed = 18.0f;
@@ -222,6 +244,8 @@ namespace Water.Ocean
                     preset.refractionAbsorption = new Color(0.68f, 0.46f, 0.38f, 1f);
                     preset.shallowScatterColor = new Color(0.07f, 0.20f, 0.22f, 1f);
                     preset.refractionSunAbsorption = 0.95f;
+                    preset.causticsStrength = 0.22f;
+                    preset.causticsDepthFade = 2.0f;
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(profile), profile, "Unknown ocean profile.");
@@ -262,7 +286,9 @@ namespace Water.Ocean
                 Mathf.LerpUnclamped(from.refractionDepthScale, to.refractionDepthScale, t),
                 Color.LerpUnclamped(from.refractionAbsorption, to.refractionAbsorption, t),
                 Color.LerpUnclamped(from.shallowScatterColor, to.shallowScatterColor, t),
-                Mathf.LerpUnclamped(from.refractionSunAbsorption, to.refractionSunAbsorption, t));
+                Mathf.LerpUnclamped(from.refractionSunAbsorption, to.refractionSunAbsorption, t),
+                Mathf.LerpUnclamped(from.causticsStrength, to.causticsStrength, t),
+                Mathf.LerpUnclamped(from.causticsDepthFade, to.causticsDepthFade, t));
         }
 
         /// <summary>Updates live weights and optional material values without regenerating any spectrum.</summary>
@@ -290,7 +316,7 @@ namespace Water.Ocean
         private RuntimeBlendState GetRuntimeState() =>
             new RuntimeBlendState(bandWeights, foamOpacity, normalStrength, rainRippleStrength, fogDistance,
                 capillaryNormalStrength, troughAOStrength, refractionDepthScale, refractionAbsorption,
-                shallowScatterColor, refractionSunAbsorption);
+                shallowScatterColor, refractionSunAbsorption, causticsStrength, causticsDepthFade);
 
         private static void ApplyRuntimeState(FFTOceanSurface surface, RuntimeBlendState state, Material oceanMaterial)
         {
@@ -313,6 +339,10 @@ namespace Water.Ocean
                     oceanMaterial.SetColor(ShallowScatterColorId, state.ShallowScatterColor);
                 if (oceanMaterial.HasProperty(RefractionSunAbsorptionId))
                     oceanMaterial.SetFloat(RefractionSunAbsorptionId, state.RefractionSunAbsorption);
+                if (oceanMaterial.HasProperty(CausticsStrengthId))
+                    oceanMaterial.SetFloat(CausticsStrengthId, state.CausticsStrength);
+                if (oceanMaterial.HasProperty(CausticsDepthFadeId))
+                    oceanMaterial.SetFloat(CausticsDepthFadeId, state.CausticsDepthFade);
             }
             surface.RefreshSurfaceNow();
         }
