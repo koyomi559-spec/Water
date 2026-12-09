@@ -79,6 +79,10 @@ namespace Water.Ocean
         private const float DefaultFogDistance = 360f;
         private const float DefaultCapillaryNormalStrength = 0.22f;
         private const float DefaultTroughAOStrength = 0.38f;
+        private const float DefaultRefractionDepthScale = 4.5f;
+        private const float DefaultRefractionSunAbsorption = 0.85f;
+        private static readonly Color DefaultRefractionAbsorption = new Color(0.42f, 0.16f, 0.08f, 1f);
+        private static readonly Color DefaultShallowScatterColor = new Color(0.09f, 0.58f, 0.56f, 1f);
 
         [Range(0f, 2f)] public float foamOpacity = DefaultFoamOpacity;
         [Range(0f, 3f)] public float normalStrength = DefaultNormalStrength;
@@ -86,6 +90,10 @@ namespace Water.Ocean
         [Min(1f)] public float fogDistance = DefaultFogDistance;
         [Range(0f, 1f)] public float capillaryNormalStrength = DefaultCapillaryNormalStrength;
         [Range(0f, 0.85f)] public float troughAOStrength = DefaultTroughAOStrength;
+        [Range(0.2f, 20f)] public float refractionDepthScale = DefaultRefractionDepthScale;
+        public Color refractionAbsorption = DefaultRefractionAbsorption;
+        public Color shallowScatterColor = DefaultShallowScatterColor;
+        [Range(0f, 1f)] public float refractionSunAbsorption = DefaultRefractionSunAbsorption;
 
         private static readonly int FoamOpacityId = Shader.PropertyToID("_FoamOpacity");
         private static readonly int NormalStrengthId = Shader.PropertyToID("_NormalStrength");
@@ -93,6 +101,10 @@ namespace Water.Ocean
         private static readonly int FogDistanceId = Shader.PropertyToID("_FogDistance");
         private static readonly int CapillaryNormalStrengthId = Shader.PropertyToID("_CapillaryNormalStrength");
         private static readonly int TroughAOStrengthId = Shader.PropertyToID("_TroughAOStrength");
+        private static readonly int RefractionDepthScaleId = Shader.PropertyToID("_RefractionDepthScale");
+        private static readonly int RefractionAbsorptionId = Shader.PropertyToID("_RefractionAbsorption");
+        private static readonly int ShallowScatterColorId = Shader.PropertyToID("_ShallowScatterColor");
+        private static readonly int RefractionSunAbsorptionId = Shader.PropertyToID("_RefractionSunAbsorption");
 
         public readonly struct RuntimeBlendState
         {
@@ -103,6 +115,10 @@ namespace Water.Ocean
             public float FogDistance { get; }
             public float CapillaryNormalStrength { get; }
             public float TroughAOStrength { get; }
+            public float RefractionDepthScale { get; }
+            public Color RefractionAbsorption { get; }
+            public Color ShallowScatterColor { get; }
+            public float RefractionSunAbsorption { get; }
 
             internal RuntimeBlendState(Vector4 weights, float foam, float normal, float rain, float fog)
                 : this(weights, foam, normal, rain, fog, DefaultCapillaryNormalStrength, DefaultTroughAOStrength)
@@ -111,6 +127,13 @@ namespace Water.Ocean
 
             internal RuntimeBlendState(Vector4 weights, float foam, float normal, float rain, float fog,
                 float capillary, float troughAO)
+                : this(weights, foam, normal, rain, fog, capillary, troughAO, DefaultRefractionDepthScale,
+                    DefaultRefractionAbsorption, DefaultShallowScatterColor, DefaultRefractionSunAbsorption)
+            {
+            }
+
+            internal RuntimeBlendState(Vector4 weights, float foam, float normal, float rain, float fog,
+                float capillary, float troughAO, float depthScale, Color absorption, Color scatterColor, float sunAbsorption)
             {
                 BandWeights = Vector4.Max(weights, Vector4.zero);
                 FoamOpacity = foam;
@@ -119,6 +142,10 @@ namespace Water.Ocean
                 FogDistance = fog;
                 CapillaryNormalStrength = capillary;
                 TroughAOStrength = troughAO;
+                RefractionDepthScale = Mathf.Max(0.2f, depthScale);
+                RefractionAbsorption = absorption;
+                ShallowScatterColor = scatterColor;
+                RefractionSunAbsorption = Mathf.Clamp01(sunAbsorption);
             }
         }
 
@@ -155,6 +182,10 @@ namespace Water.Ocean
                     preset.troughAOStrength = 0.42f;
                     preset.rainRippleStrength = 0f;
                     preset.fogDistance = 420f;
+                    preset.refractionDepthScale = 3.6f;
+                    preset.refractionAbsorption = new Color(0.54f, 0.24f, 0.14f, 1f);
+                    preset.shallowScatterColor = new Color(0.06f, 0.36f, 0.40f, 1f);
+                    preset.refractionSunAbsorption = 0.88f;
                     break;
                 case BuiltInOceanProfile.CrystalShallows:
                     preset.primaryWind.windSpeed = 7.5f;
@@ -169,6 +200,10 @@ namespace Water.Ocean
                     preset.troughAOStrength = 0.22f;
                     preset.rainRippleStrength = 0f;
                     preset.fogDistance = 520f;
+                    preset.refractionDepthScale = 5.2f;
+                    preset.refractionAbsorption = new Color(0.62f, 0.16f, 0.055f, 1f);
+                    preset.shallowScatterColor = new Color(0.08f, 0.62f, 0.60f, 1f);
+                    preset.refractionSunAbsorption = 0.85f;
                     break;
                 case BuiltInOceanProfile.NordicStorm:
                     preset.primaryWind.windSpeed = 18.0f;
@@ -183,6 +218,10 @@ namespace Water.Ocean
                     preset.troughAOStrength = 0.58f;
                     preset.rainRippleStrength = 0.55f;
                     preset.fogDistance = 240f;
+                    preset.refractionDepthScale = 2.0f;
+                    preset.refractionAbsorption = new Color(0.68f, 0.46f, 0.38f, 1f);
+                    preset.shallowScatterColor = new Color(0.07f, 0.20f, 0.22f, 1f);
+                    preset.refractionSunAbsorption = 0.95f;
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(profile), profile, "Unknown ocean profile.");
@@ -219,7 +258,11 @@ namespace Water.Ocean
                 Mathf.LerpUnclamped(from.rainRippleStrength, to.rainRippleStrength, t),
                 Mathf.LerpUnclamped(from.fogDistance, to.fogDistance, t),
                 Mathf.LerpUnclamped(from.capillaryNormalStrength, to.capillaryNormalStrength, t),
-                Mathf.LerpUnclamped(from.troughAOStrength, to.troughAOStrength, t));
+                Mathf.LerpUnclamped(from.troughAOStrength, to.troughAOStrength, t),
+                Mathf.LerpUnclamped(from.refractionDepthScale, to.refractionDepthScale, t),
+                Color.LerpUnclamped(from.refractionAbsorption, to.refractionAbsorption, t),
+                Color.LerpUnclamped(from.shallowScatterColor, to.shallowScatterColor, t),
+                Mathf.LerpUnclamped(from.refractionSunAbsorption, to.refractionSunAbsorption, t));
         }
 
         /// <summary>Updates live weights and optional material values without regenerating any spectrum.</summary>
@@ -246,7 +289,8 @@ namespace Water.Ocean
 
         private RuntimeBlendState GetRuntimeState() =>
             new RuntimeBlendState(bandWeights, foamOpacity, normalStrength, rainRippleStrength, fogDistance,
-                capillaryNormalStrength, troughAOStrength);
+                capillaryNormalStrength, troughAOStrength, refractionDepthScale, refractionAbsorption,
+                shallowScatterColor, refractionSunAbsorption);
 
         private static void ApplyRuntimeState(FFTOceanSurface surface, RuntimeBlendState state, Material oceanMaterial)
         {
@@ -261,6 +305,14 @@ namespace Water.Ocean
                     oceanMaterial.SetFloat(CapillaryNormalStrengthId, state.CapillaryNormalStrength);
                 if (oceanMaterial.HasProperty(TroughAOStrengthId))
                     oceanMaterial.SetFloat(TroughAOStrengthId, state.TroughAOStrength);
+                if (oceanMaterial.HasProperty(RefractionDepthScaleId))
+                    oceanMaterial.SetFloat(RefractionDepthScaleId, state.RefractionDepthScale);
+                if (oceanMaterial.HasProperty(RefractionAbsorptionId))
+                    oceanMaterial.SetColor(RefractionAbsorptionId, state.RefractionAbsorption);
+                if (oceanMaterial.HasProperty(ShallowScatterColorId))
+                    oceanMaterial.SetColor(ShallowScatterColorId, state.ShallowScatterColor);
+                if (oceanMaterial.HasProperty(RefractionSunAbsorptionId))
+                    oceanMaterial.SetFloat(RefractionSunAbsorptionId, state.RefractionSunAbsorption);
             }
             surface.RefreshSurfaceNow();
         }

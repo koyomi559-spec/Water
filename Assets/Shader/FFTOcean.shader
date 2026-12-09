@@ -88,6 +88,9 @@ Shader "Water/FFT Ocean"
         _RefractionCapillaryScale ("Refraction Capillary Scale", Range(0, 1)) = 0.15
         _RefractionDepthScale ("Refraction Clarity Depth (m)", Range(0.2, 20)) = 4.5
         _RefractionAbsorption ("Depth Absorption (RGB)", Color) = (0.42, 0.16, 0.08, 1)
+        _ShallowScatterColor ("Shallow Body Scatter", Color) = (0.09, 0.58, 0.56, 1)
+        _ShallowScatterDepth ("Shallow Scatter Transition (m)", Range(0.5, 16)) = 4.0
+        _RefractionSunAbsorption ("Downward Sun Absorption", Range(0, 1)) = 0.85
 
         _CausticsStrength ("Caustics Strength", Range(0, 3)) = 1.15
         _CausticsScale ("Caustics World Scale", Range(0.1, 4)) = 0.65
@@ -226,6 +229,8 @@ Shader "Water/FFT Ocean"
                 float _UseFoamDetail, _FoamDetailTiling, _FoamDetailStrength, _FoamEdgeSoftness, _FoamFlowSpeed;
                 float4 _RefractionAbsorption;
                 float _UseRefraction, _RefractionStrength, _RefractionDepthScale;
+                float4 _ShallowScatterColor;
+                float _ShallowScatterDepth, _RefractionSunAbsorption;
                 float _CausticsStrength, _CausticsScale, _CausticsSpeed;
                 float _CausticsChromaticSplit, _CausticsDepthFade, _CausticsDistance;
                 float _ScatterShadowFloor, _SkyProbeBlend;
@@ -885,6 +890,39 @@ Shader "Water/FFT Ocean"
 
 
             #if defined(_OCEAN_REFRACTION)
+            bool TrySampleUnderwaterPoint(float2 probeUV, float waterViewDepth, float waterPosY, float farCutoff,
+                out float deviceDepth, out float eyeGap, out float3 floorPosWS, out bool hitDryObject)
+            {
+                deviceDepth = SAMPLE_TEXTURE2D_X_LOD(_CameraDepthTexture, sampler_CameraDepthTexture,
+                    UnityStereoTransformScreenSpaceTex(probeUV), 0).r;
+                float clipDepth = deviceDepth;
+            #if !UNITY_REVERSED_Z
+                clipDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, clipDepth);
+            #endif
+                floorPosWS = ComputeWorldSpacePosition(probeUV, clipDepth, UNITY_MATRIX_I_VP);
+                float eyeDepth = LinearEyeDepth(deviceDepth, _ZBufferParams);
+                eyeGap = eyeDepth - waterViewDepth;
+                bool inFrontOrFar = (eyeGap <= 0.002) || (eyeDepth >= farCutoff);
+                hitDryObject = !inFrontOrFar && (floorPosWS.y > waterPosY + 0.06);
+                return !inFrontOrFar && !hitDryObject;
+            }
+
+            float SampleRefractionSky(float2 uv, float farCutoff)
+            {
+                float deviceDepth = SAMPLE_TEXTURE2D_X_LOD(_CameraDepthTexture, sampler_CameraDepthTexture,
+                    UnityStereoTransformScreenSpaceTex(saturate(uv)), 0).r;
+                return LinearEyeDepth(deviceDepth, _ZBufferParams) >= farCutoff ? 1.0 : 0.0;
+            }
+
+            half3 EvaluateSunTransmittance(float verticalDepth, float sunDirY, float3 extinction)
+            {
+                float sinSunSq = saturate(1.0 - saturate(sunDirY) * saturate(sunDirY));
+                float cosSunRefracted = sqrt(max(0.437, 1.0 - sinSunSq * (1.0 / (1.333 * 1.333))));
+                float sunPathDepth = verticalDepth / cosSunRefracted;
+                return lerp(half3(1.0h, 1.0h, 1.0h), (half3)exp(-sunPathDepth * extinction),
+                    (half)saturate(_RefractionSunAbsorption));
+            }
+
             float2 HashCausticsCell(float2 cell)
             {
                 float3 hash = frac(cell.xyx * float3(0.1031, 0.1030, 0.0973));
@@ -978,6 +1016,7 @@ Shader "Water/FFT Ocean"
                 float3 view, float foam, float rainSplashCrown, float distanceWS,
             #if defined(_OCEAN_REFRACTION)
                 float3 refractedColor, half3 transmittance, half3 causticsRGB,
+                half3 sunTransmittance, float verticalDepth, float shallowMask,
             #endif
                 float slopeVariance, Light sun, half cloudVisibility, float directVisibility, OceanAtmosphere atmosphere)
             {
@@ -1042,8 +1081,16 @@ Shader "Water/FFT Ocean"
                     troughSkyAO, deepBounceColor, envRoughness, envRoughnessRoot, atmosphere, sun);
 
             #if defined(_OCEAN_REFRACTION)
-                float3 litRefracted = refractedColor * (1.0 + causticsRGB * 1.45)
-                    + causticsRGB * (0.03 * saturate(Luminance(refractedColor) * 5.0));
+                float3 shallowLighting = sun.color * sunUp * lerp(_ScatterShadowFloor, 1.0, directSunVis)
+                    * (_ViewScatter * 0.65 + _LightScatter * 0.35)
+                    + macroAmbientSH * (_AmbientScatter * atmosphere.ambientScale * troughSkyAO);
+                float3 shallowBody = _ShallowScatterColor.rgb * shallowLighting;
+                float shallowToDeep = 1.0 - exp(-verticalDepth / max(0.5, _ShallowScatterDepth));
+                deepBody = lerp(deepBody, lerp(shallowBody, deepBody, shallowToDeep), shallowMask);
+
+                float3 sunLitRefracted = refractedColor * sunTransmittance;
+                float3 litRefracted = sunLitRefracted * (1.0 + causticsRGB * 1.45)
+                    + causticsRGB * (0.03 * saturate(Luminance(sunLitRefracted) * 5.0));
                 float3 underwater = litRefracted * transmittance + deepBody * (1.0 - transmittance) + crestSSS;
             #else
                 float3 underwater = deepBody + crestSSS;
@@ -1199,47 +1246,114 @@ Shader "Water/FFT Ocean"
             #if defined(_OCEAN_REFRACTION) || defined(_DEBUG_MODE_REFRACTIONDEPTH)
                 bool rawValidDepth = (depthGap > 0.002) && (sceneDepth < 0.999 * _ProjectionParams.z);
             #endif
+                float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
             #if defined(_OCEAN_REFRACTION)
-                float rawWaterDepth = rawValidDepth ? depthGap : 0.0;
-                float2 refractSlope = macroSlope + capillary.slope * _RefractionCapillaryScale;
-                float2 refractOffset = refractSlope * (_RefractionStrength * saturate(rawWaterDepth / 1.5));
-                float2 refractedUV = saturate(screenUV + refractOffset);
-                float refractedDeviceDepth = SampleSceneDepth(refractedUV);
-                float refractedSceneDepth = LinearEyeDepth(refractedDeviceDepth, _ZBufferParams);
-                float refractedGap = refractedSceneDepth - input.viewDepth;
-                bool validRefract = (refractedGap > 0.002) && (refractedSceneDepth < 0.999 * _ProjectionParams.z);
-                // 扰动命中水面前方或远裁剪面时，回退到未扰动的 UV 和水深。
-                float2 safeUV = validRefract ? refractedUV : screenUV;
-                float safeDeviceDepth = validRefract ? refractedDeviceDepth : rawSceneDeviceDepth;
-                float safeDepth = validRefract ? refractedGap : rawWaterDepth;
-                float validMask = (validRefract || rawValidDepth) ? 1.0 : 0.0;
+                float2 safeUV = screenUV;
+                float safeDeviceDepth = rawSceneDeviceDepth;
+                float3 floorPosWS = rawFloorPosWS;
+                float safeDepth = 0.0;
+                float validMask = 0.0;
+                float refractWeight = 0.0;
+                float dryRejectHit = 0.0;
+                float skyBorderMask = 0.0;
+                float3 refractedColor = 0.0;
 
-                // Reconstruct and differentiate in uniform control flow before caustics and debug branches.
-                float clipDepth = safeDeviceDepth;
-            #if !UNITY_REVERSED_Z
-                clipDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, clipDepth);
-            #endif
-                float3 floorPosWS = ComputeWorldSpacePosition(safeUV, clipDepth, UNITY_MATRIX_I_VP);
+                UNITY_BRANCH
+                if (rawValidDepth)
+                {
+                    float rawWaterDepth = depthGap;
+                    float2 refractSlope = macroSlope + capillary.slope * _RefractionCapillaryScale;
+                    float3 refractNormal = normalize(float3(-refractSlope.x, 1.0, -refractSlope.y));
+                    float3 incoming = -view;
+                    float3 refractedDir = refract(incoming, refractNormal, 1.0 / 1.333);
+                    float3 flatRefracted = refract(incoming, float3(0.0, 1.0, 0.0), 1.0 / 1.333);
+                    float3 deltaRefract = (refractedDir - flatRefracted) + 0.25 * (flatRefracted - incoming);
+                    float2 viewOffset = float2(
+                        dot(deltaRefract, UNITY_MATRIX_V[0].xyz),
+                        dot(deltaRefract, UNITY_MATRIX_V[1].xyz));
+                #if !UNITY_UV_STARTS_AT_TOP
+                    viewOffset.y = -viewOffset.y;
+                #endif
+                    viewOffset.y *= _ScreenParams.x / max(1.0, _ScreenParams.y);
+                    float2 edgeDist = min(screenUV, 1.0 - screenUV);
+                    float screenEdgeFade = smoothstep(0.0, 0.06, min(edgeDist.x, edgeDist.y));
+                    float perspectiveScale = clamp(32.0 / max(1.0, input.viewDepth), 0.45, 4.5);
+                    float2 refractOffset = clamp(
+                        viewOffset * (_RefractionStrength * perspectiveScale * saturate(rawWaterDepth / 1.5) * screenEdgeFade),
+                        -0.08, 0.08);
+
+                    float farCutoff = 0.999 * _ProjectionParams.z;
+                    float2 refractedUV = saturate(screenUV + refractOffset);
+                    float eyeGap;
+                    bool fullHitDry;
+                    if (TrySampleUnderwaterPoint(refractedUV, input.viewDepth, input.positionWS.y, farCutoff,
+                        safeDeviceDepth, eyeGap, floorPosWS, fullHitDry))
+                    {
+                        safeUV = refractedUV;
+                        refractWeight = 1.0;
+                        validMask = 1.0;
+                    }
+                    else
+                    {
+                        float2 halfUV = saturate(screenUV + refractOffset * 0.5);
+                        bool halfHitDry;
+                        if (TrySampleUnderwaterPoint(halfUV, input.viewDepth, input.positionWS.y, farCutoff,
+                            safeDeviceDepth, eyeGap, floorPosWS, halfHitDry))
+                        {
+                            safeUV = halfUV;
+                            refractWeight = 0.5;
+                            validMask = 1.0;
+                            dryRejectHit = fullHitDry ? 0.5 : 0.0;
+                        }
+                        else
+                        {
+                            safeDeviceDepth = rawSceneDeviceDepth;
+                            floorPosWS = rawFloorPosWS;
+                            bool rawHitDry = rawFloorPosWS.y > input.positionWS.y + 0.08;
+                            validMask = rawHitDry ? 0.0 : 1.0;
+                            refractWeight = 0.0;
+                            dryRejectHit = (fullHitDry || halfHitDry || rawHitDry) ? 1.0 : 0.0;
+                        }
+                    }
+
+                    UNITY_BRANCH
+                    if (validMask > 0.5)
+                    {
+                        float2 pixelSize = rcp(_ScreenParams.xy);
+                        float2 nearStep = pixelSize * 1.5;
+                        float skyNear = 0.25 * (
+                            SampleRefractionSky(safeUV - float2(nearStep.x, 0.0), farCutoff)
+                            + SampleRefractionSky(safeUV + float2(nearStep.x, 0.0), farCutoff)
+                            + SampleRefractionSky(safeUV - float2(0.0, nearStep.y), farCutoff)
+                            + SampleRefractionSky(safeUV + float2(0.0, nearStep.y), farCutoff));
+                        float2 farStep = pixelSize * 3.5;
+                        float2 farDiagonal = float2(farStep.x, -farStep.y);
+                        float skyFar = 0.25 * (
+                            SampleRefractionSky(safeUV - farStep, farCutoff)
+                            + SampleRefractionSky(safeUV + farStep, farCutoff)
+                            + SampleRefractionSky(safeUV - farDiagonal, farCutoff)
+                            + SampleRefractionSky(safeUV + farDiagonal, farCutoff));
+                        skyBorderMask = smoothstep(0.55, 0.0, skyNear) * lerp(1.0, 0.35, skyFar);
+                        refractedColor = SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_CameraOpaqueTexture,
+                            UnityStereoTransformScreenSpaceTex(safeUV), 0).rgb;
+                    }
+                }
+
+                // Differentiate the selected floor in uniform control flow before caustics and debug branches.
                 float2 floorFootprint = fwidth(floorPosWS.xz) * _CausticsScale;
                 float uvFilter = max(floorFootprint.x, floorFootprint.y);
                 float3 floorNormalApprox = SafeNormalize(cross(ddy(floorPosWS), ddx(floorPosWS))
                     + float3(0.0, 1e-4, 0.0));
                 float floorUpMask = smoothstep(0.15, 0.55, abs(floorNormalApprox.y));
 
-                float2 depthStep = rcp(_ScreenParams.xy) * 1.5;
-                float farCutoff = 0.999 * _ProjectionParams.z;
-                float dL = LinearEyeDepth(SampleSceneDepth(saturate(safeUV - float2(depthStep.x, 0.0))), _ZBufferParams);
-                float dR = LinearEyeDepth(SampleSceneDepth(saturate(safeUV + float2(depthStep.x, 0.0))), _ZBufferParams);
-                float dD = LinearEyeDepth(SampleSceneDepth(saturate(safeUV - float2(0.0, depthStep.y))), _ZBufferParams);
-                float dU = LinearEyeDepth(SampleSceneDepth(saturate(safeUV + float2(0.0, depthStep.y))), _ZBufferParams);
-                float skyNeighbors = (dL < farCutoff ? 0.0 : 1.0) + (dR < farCutoff ? 0.0 : 1.0)
-                    + (dD < farCutoff ? 0.0 : 1.0) + (dU < farCutoff ? 0.0 : 1.0);
-                float skyBorderMask = saturate(1.0 - skyNeighbors);
-
-                float normalizedDepth = safeDepth / max(0.2, _RefractionDepthScale);
-                half3 transmittance = exp(-normalizedDepth * (_RefractionAbsorption.rgb * 4.0 + 0.5))
-                    * (validMask * skyBorderMask);
-                float3 refractedColor = SampleSceneColor(safeUV);
+                float euclideanDepth = validMask > 0.5 ? distance(input.positionWS, floorPosWS) : 0.0;
+                float verticalDepth = validMask > 0.5 ? max(0.0, input.positionWS.y - floorPosWS.y) : 0.0;
+                safeDepth = euclideanDepth;
+                float3 extinction = (_RefractionAbsorption.rgb * 4.0) / max(0.2, _RefractionDepthScale);
+                float maxClarityDepth = max(0.2, _RefractionDepthScale) * 2.6;
+                float depthEnvelope = 1.0 - smoothstep(maxClarityDepth * 0.55, maxClarityDepth, euclideanDepth);
+                float shallowMask = validMask * skyBorderMask * depthEnvelope;
+                half3 transmittance = (half3)exp(-euclideanDepth * extinction) * (half)shallowMask;
             #endif
             #if defined(_DEBUG_MODE_WORLDNORMAL)
                 UNITY_BRANCH
@@ -1284,7 +1398,27 @@ Shader "Water/FFT Ocean"
                     return half4(0.0, 0.03, 0.10, 1.0);
                 #endif
                 }
+                UNITY_BRANCH
+                if (_DebugSubMode >= 1.5 && _DebugSubMode < 2.5)
+                {
+                #if defined(_OCEAN_REFRACTION)
+                    return half4(transmittance * EvaluateSunTransmittance(verticalDepth,
+                        normalize(_MainLightPosition.xyz).y, extinction), 1.0);
+                #else
+                    return half4(0.0, 0.03, 0.10, 1.0);
+                #endif
+                }
+                UNITY_BRANCH
+                if (_DebugSubMode >= 2.5 && _DebugSubMode < 3.5)
+                {
+                #if defined(_OCEAN_REFRACTION)
+                    return half4(refractWeight, dryRejectHit, skyBorderMask, 1.0);
+                #else
+                    return half4(0.0, 0.03, 0.10, 1.0);
+                #endif
+                }
             #if defined(_OCEAN_REFRACTION)
+                float normalizedDepth = euclideanDepth / max(0.2, _RefractionDepthScale);
                 return validMask > 0.5 ? half4(saturate(normalizedDepth).xxx, 1.0) : half4(0.0, 0.05, 0.12, 1.0);
             #else
                 float normalizedDepth = depthGap / max(0.2, _RefractionDepthScale);
@@ -1299,7 +1433,6 @@ Shader "Water/FFT Ocean"
                 if (_DebugSubMode >= 0.5 && _DebugSubMode < 1.5)
                 {
             #if defined(_OCEAN_PLANAR_REFLECTION)
-                    float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
                     float envRoughness = sqrt(EvaluateRoughnessSquared(finalFoam, surface.slopeVariance));
                     half4 planar = SamplePlanarReflection(planarNormal, view, screenUV, envRoughness);
                     return half4(planar.rgb * planar.a, 1.0);
@@ -1335,11 +1468,22 @@ Shader "Water/FFT Ocean"
                     * (half)skyBorderMask;
             #endif
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
-                float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
+            #if defined(_OCEAN_REFRACTION)
+                half3 sunTransmittance = half3(1.0h, 1.0h, 1.0h);
+                UNITY_BRANCH
+                if (validMask > 0.5)
+                {
+                    float floorDistanceWS = distance(floorPosWS, GetCameraPositionWS());
+                    float3 floorRay = -GetWorldSpaceNormalizeViewDir(floorPosWS);
+                    refractedColor = UnapplyAtmosphereFogWithSun((half3)refractedColor, floorDistanceWS,
+                        floorRay, atmosphere, sun.direction, sun.color, (half)_SunAtmosphereGlow);
+                    sunTransmittance = EvaluateSunTransmittance(verticalDepth, sun.direction.y, extinction);
+                }
+            #endif
                 float3 water = EvaluateLitWater(input, screenUV, normal, normalDx, normalDy, planarNormal, macroNormal,
                     foamLayers, foamNormal, view, foamLayers.finalFoam, rain.splashCrown, distanceWS,
             #if defined(_OCEAN_REFRACTION)
-                    refractedColor, transmittance, causticsRGB,
+                    refractedColor, transmittance, causticsRGB, sunTransmittance, verticalDepth, shallowMask,
             #endif
                     surface.slopeVariance, sun, cloudVisibility, directVisibility, atmosphere);
             #if defined(_DEBUG_MODE_SCATTERSPLIT) || defined(_DEBUG_MODE_SPECULAR)

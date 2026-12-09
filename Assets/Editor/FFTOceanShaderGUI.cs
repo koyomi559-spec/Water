@@ -45,7 +45,8 @@ namespace Water.Editor
                 "_FoamChurnStrength", "_FoamLaceStrength", "_FoamSlopeWarp",
                 "_FoamReliefStrength", "_FoamBacklightWarmth", "_FoamWetSpecular" }),
             ("Shallow Refraction & Caustics", new[] { UseRefractionProperty, "_RefractionStrength", "_RefractionDepthScale",
-                "_RefractionCapillaryScale", "_RefractionAbsorption", "_CausticsStrength", "_CausticsScale", "_CausticsSpeed",
+                "_RefractionCapillaryScale", "_RefractionAbsorption", "_ShallowScatterColor", "_ShallowScatterDepth",
+                "_RefractionSunAbsorption", "_CausticsStrength", "_CausticsScale", "_CausticsSpeed",
                 "_CausticsChromaticSplit", "_CausticsDepthFade", "_CausticsDistance" }),
             ("Distance & Horizon Fog", new[] { "_DetailDistance", "_FoamDistance", "_FogDistance" }),
             ("Future Hooks (Planar / Cloud / Rain)", new[] { UsePlanarReflectionProperty, PlanarReflectionTextureProperty,
@@ -88,7 +89,9 @@ namespace Water.Editor
             ("CrestThinness", 4, 2),
             ("WaveSelfShadow", 4, 3),
             ("FoamThreeLayers", 3, 1),
-            ("FoamMicroNormal", 3, 2)
+            ("FoamMicroNormal", 3, 2),
+            ("DualPassTrans", 6, 2),
+            ("RefractGuardMask", 6, 3)
         };
 
         private static readonly string[] DebugViewLabels = DebugModeLabels

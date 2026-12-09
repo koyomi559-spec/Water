@@ -101,6 +101,17 @@ half3 EvaluateAtmosphereFogWithSun(half3 color, float distanceWS, float3 rayToSu
     return lerp(color, fogTarget, (half)fog);
 }
 
+half3 UnapplyAtmosphereFogWithSun(half3 foggedColor, float distanceWS, float3 rayToSurface,
+    OceanAtmosphere atmosphere, float3 sunDirection, half3 sunColor, half glowStrength)
+{
+    float3 horizonRay = normalize(float3(rayToSurface.x, max(0.0, rayToSurface.y), rayToSurface.z));
+    half3 fogTarget = atmosphere.fogColor
+        + EvaluateSunAtmosphereScatter(horizonRay, atmosphere, sunDirection, sunColor, glowStrength);
+    float fogDistance = max(distanceWS / max(1.0, atmosphere.fogDistance), 1e-6);
+    float fog = 1.0 - exp(-pow(fogDistance, 1.45));
+    return max(0.0h, (foggedColor - fogTarget * (half)fog) * (half)rcp(max(0.15, 1.0 - fog)));
+}
+
 struct OceanCloudParams
 {
     float weight;

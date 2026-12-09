@@ -64,3 +64,7 @@ MonoBehaviour:
   fogDistance: 420
   capillaryNormalStrength: 0.24
   troughAOStrength: 0.42
+  refractionDepthScale: 2.5
+  refractionAbsorption: {r: 0.56, g: 0.26, b: 0.16, a: 1}
+  shallowScatterColor: {r: 0.045, g: 0.3, b: 0.36, a: 1}
+  refractionSunAbsorption: 0.9
