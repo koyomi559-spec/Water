@@ -1,5 +1,6 @@
 #ifndef WATER_FFT_OCEAN_ATMOSPHERE_INCLUDED
 #define WATER_FFT_OCEAN_ATMOSPHERE_INCLUDED
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/GlobalSamplers.hlsl"
 
 // ============================================================================
 // FFT 海洋大气共享工具库（FFTOceanAtmosphere.hlsl）
@@ -19,11 +20,29 @@ float _OceanGlobalAmbientScale;
 float4 _OceanPlanarReflectionParams;
 
 // A zero cloud weight keeps the legacy atmosphere path active.
-float4 _OceanCloudParams0;    // weight, coverage, density, altitude in metres
-float4 _OceanCloudParams1;    // world scale, softness, shadow strength, silver lining
+float4 _OceanCloudParams0; // weight, coverage, density, altitude in metres
+float4 _OceanCloudParams1; // world scale, softness, shadow strength, silver lining
 float4 _OceanCloudWindOffset; // world XZ drift in metres, detail warp, horizon fade
-half4 _OceanCloudLightColor;  // sun tint RGB, multi-scatter lift
+half4 _OceanCloudLightColor; // sun tint RGB, multi-scatter lift
 half4 _OceanCloudShadowColor; // ambient tint RGB, forward phase g
+
+TEXTURE2D(_OceanTransmittanceLut);
+TEXTURE2D(_OceanSkyViewLut);
+TEXTURE2D(_OceanSkyEnvMap);
+TEXTURE3D(_OceanAerialPerspectiveLut);
+float _OceanPhysAtmosphereWeight;
+float _OceanSkyDebugMode;
+float4 _OceanAtmoRayleighMie; // Rayleigh, Mie, Mie anisotropy, ozone
+float4 _OceanAtmoFogParams; // salt density, height falloff, exposure, sun disk intensity
+half4 _OceanAtmoSkyTint;
+half4 _OceanAtmoNightColor;
+float4 _OceanAtmoSunDirection;
+float4 _OceanSkyEnvParams; // ready, clouds baked, max mip, view height km
+float4 _OceanAerialParams; // ready, max distance m, reciprocal max distance, reserved
+float4x4 _OceanAerialViewProj;
+float4 _OceanAerialCamPos;
+
+static const float kOceanAtmospherePi = 3.14159265359;
 
 struct OceanAtmosphere
 {
@@ -71,7 +90,7 @@ half3 EvaluateAtmosphereFog(half3 color, float distanceWS, OceanAtmosphere atmos
 
 // 太阳大气前向（米氏）散射：宽晕 + 中晕，地平线附近偏暖；太阳落入地平线以下时严格归零。
 half3 EvaluateSunAtmosphereScatter(float3 ray, OceanAtmosphere atmosphere, float3 sunDirection,
-    half3 sunColor, half glowStrength)
+                                   half3 sunColor, half glowStrength)
 {
     half sunUp = (half)smoothstep(-0.08, 0.18, sunDirection.y);
     half horizonBand = (half)pow(1.0 - saturate(ray.y), 3.5);
@@ -82,34 +101,189 @@ half3 EvaluateSunAtmosphereScatter(float3 ray, OceanAtmosphere atmosphere, float
     return mieTint * ((broadMie + midMie) * sunUp * max(0.0h, glowStrength));
 }
 
-half3 SampleAtmosphereSkyWithSun(float3 ray, OceanAtmosphere atmosphere, float3 sunDirection,
-    half3 sunColor, half glowStrength)
+half3 SampleLegacyAtmosphereSkyWithSun(float3 ray, OceanAtmosphere atmosphere, float3 sunDirection,
+                                       half3 sunColor, half glowStrength)
 {
     return SampleAtmosphereSky(ray, atmosphere)
         + EvaluateSunAtmosphereScatter(ray, atmosphere, sunDirection, sunColor, glowStrength);
 }
 
+half GetOceanPhysicalAtmosphereWeight()
+{
+    return saturate((half)_OceanPhysAtmosphereWeight) * (_OceanSkyEnvParams.x > 0.5 ? 1.0h : 0.0h);
+}
+
+float3 ResolveOceanPhysicalSunDirection(float3 sunDirection)
+{
+    return _OceanAtmoSunDirection.w > 0.5 ? _OceanAtmoSunDirection.xyz : sunDirection;
+}
+
+float2 OceanOctahedralSign(float2 value)
+{
+    return step(0.0, value) * 2.0 - 1.0;
+}
+
+float2 EncodeOceanOctahedral(float3 n)
+{
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    float2 p = n.xz;
+    if (n.y < 0.0)
+        p = (1.0 - abs(p.yx)) * OceanOctahedralSign(p);
+    return p * 0.5 + 0.5;
+}
+
+float3 DecodeOceanOctahedral(float2 uv)
+{
+    float2 p = uv * 2.0 - 1.0;
+    float3 n = float3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y);
+    if (n.y < 0.0)
+        n.xz = (1.0 - abs(p.yx)) * OceanOctahedralSign(p);
+    return normalize(n);
+}
+
+half3 SampleOceanTransmittance(float viewHeightKm, float cosZenith)
+{
+    const float planetRadius = 6360.0;
+    const float atmosphereRadius = 6460.0;
+    const float horizonDistance = sqrt((6460.0 - 6360.0) * (6460.0 + 6360.0));
+    float r = planetRadius + clamp(viewHeightKm, 0.0, 100.0);
+    float rho = sqrt(max(0.0, (r - planetRadius) * (r + planetRadius)));
+    float mu = clamp(cosZenith, -1.0, 1.0);
+    float projection = r * mu;
+    float dMin = atmosphereRadius - r;
+    float d = max(0.0, sqrt(max(0.0, projection * projection + dMin * (atmosphereRadius + r))) - projection);
+    float2 uv = saturate(float2((d - dMin) / max(rho + horizonDistance - dMin, 1e-5), rho / horizonDistance));
+    uv = (0.5 + uv * float2(255.0, 63.0)) / float2(256.0, 64.0);
+    return SAMPLE_TEXTURE2D_LOD(_OceanTransmittanceLut, sampler_LinearClamp, uv, 0).rgb;
+}
+
+half3 SampleOceanSkyViewLut(float3 ray, float3 sunDirection)
+{
+    float2 rayH = ray.xz * rsqrt(max(1e-8, dot(ray.xz, ray.xz)));
+    float2 sunH = sunDirection.xz * rsqrt(max(1e-8, dot(sunDirection.xz, sunDirection.xz)));
+    float u = acos(clamp(dot(rayH, sunH), -1.0, 1.0)) / kOceanAtmospherePi;
+    float beta = asin(clamp(ray.y, -1.0, 1.0));
+    float v = 0.5 + 0.5 * sign(beta) * sqrt(abs(beta) / (0.5 * kOceanAtmospherePi));
+    float2 uv = float2((0.5 + u * 191.0) / 192.0, clamp(v, 0.5 / 108.0, 1.0 - 0.5 / 108.0));
+    return SAMPLE_TEXTURE2D_LOD(_OceanSkyViewLut, sampler_LinearClamp, uv, 0).rgb;
+}
+
+half3 SampleOceanSkyEnvMap(float3 ray, float roughnessRoot)
+{
+    return SAMPLE_TEXTURE2D_LOD(_OceanSkyEnvMap, sampler_LinearClamp,
+        EncodeOceanOctahedral(ray), saturate(roughnessRoot) * _OceanSkyEnvParams.z).rgb;
+}
+
+void EvaluateOceanAerialFogTerms(float3 positionWS, float distanceWS, float3 rayToSurface,
+                                 OceanAtmosphere atmosphere, float3 sunDirection, half3 sunColor, half glowStrength,
+                                 out half totalTransmittance, out half3 totalInscatter, out half froxelTrans,
+                                 out half saltTrans)
+{
+    half3 froxelInscatter = 0.0h;
+    froxelTrans = 1.0h;
+    UNITY_BRANCH
+    if (_OceanAerialParams.x > 0.5 && _OceanPlanarReflectionParams.w < 0.5
+        && all(abs(GetCameraPositionWS() - _OceanAerialCamPos.xyz) < 0.01))
+    {
+        float4 clip = mul(_OceanAerialViewProj, float4(positionWS, 1.0));
+        if (clip.w > 1e-5)
+        {
+            float2 uv = saturate(clip.xy / clip.w * 0.5 + 0.5);
+            float linearDepth = saturate(distanceWS * _OceanAerialParams.z);
+            float z = sqrt(linearDepth) - 0.5 / 32.0;
+            half4 froxel = SAMPLE_TEXTURE3D_LOD(_OceanAerialPerspectiveLut, sampler_LinearClamp, float3(uv, z), 0);
+            half start = (half)saturate(linearDepth * (32.0 * 32.0));
+            froxelInscatter = froxel.rgb * start;
+            froxelTrans = lerp(1.0h, saturate(froxel.a), start);
+        }
+    }
+
+    float yCam = max(0.0, GetCameraPositionWS().y);
+    float yTgt = max(0.0, positionWS.y);
+    float b = max(0.005, _OceanAtmoFogParams.y);
+    float x = b * (yTgt - yCam);
+    // Integrate from the lower endpoint to avoid exp(-x) overflow on descending rays.
+    float delta = abs(x);
+    float heightFactor = delta < 1e-4
+                             ? (1.0 - 0.5 * delta + delta * delta * (1.0 / 6.0))
+                             : (1.0 - exp(-delta)) / delta;
+    float tauSalt = max(0.0, _OceanAtmoFogParams.x) * max(0.0, distanceWS)
+        * exp(-b * min(yCam, yTgt)) * max(0.0, heightFactor);
+    saltTrans = (half)exp(-tauSalt);
+    float3 horizonRay = normalize(float3(rayToSurface.x, max(0.002, rayToSurface.y), rayToSurface.z));
+    half3 saltInscatter = SampleOceanSkyViewLut(horizonRay, ResolveOceanPhysicalSunDirection(sunDirection)) * (1.0h -
+        saltTrans);
+    totalTransmittance = froxelTrans * saltTrans;
+    totalInscatter = froxelInscatter + froxelTrans * saltInscatter;
+}
+
+half3 ApplyOceanAerialFog(half3 color, half totalTransmittance, half3 totalInscatter)
+{
+    return color * totalTransmittance + totalInscatter;
+}
+
+half3 InvertOceanAerialFog(half3 foggedColor, half totalTransmittance, half3 totalInscatter)
+{
+    return max(0.0h, (foggedColor - totalInscatter) * (half)rcp(max(0.15, (float)totalTransmittance)));
+}
+
+half3 SampleAtmosphereSkyWithSun(float3 ray, OceanAtmosphere atmosphere, float3 sunDirection,
+                                 half3 sunColor, half glowStrength)
+{
+    half3 legacyResult = SampleLegacyAtmosphereSkyWithSun(ray, atmosphere, sunDirection, sunColor, glowStrength);
+    half physWeight = GetOceanPhysicalAtmosphereWeight();
+    UNITY_BRANCH
+    if (physWeight > 0.0001h)
+        return lerp(legacyResult, SampleOceanSkyViewLut(ray, ResolveOceanPhysicalSunDirection(sunDirection)),
+                    physWeight);
+    return legacyResult;
+}
+
 // 与天空盒同源的远雾：雾目标色叠加水平化视线方向上的太阳大气散射，保证太阳下方海平线无色差。
 half3 EvaluateAtmosphereFogWithSun(half3 color, float distanceWS, float3 rayToSurface,
-    OceanAtmosphere atmosphere, float3 sunDirection, half3 sunColor, half glowStrength)
+                                   OceanAtmosphere atmosphere, float3 sunDirection, half3 sunColor, half glowStrength)
 {
     float3 horizonRay = normalize(float3(rayToSurface.x, max(0.0, rayToSurface.y), rayToSurface.z));
     half3 fogTarget = atmosphere.fogColor
         + EvaluateSunAtmosphereScatter(horizonRay, atmosphere, sunDirection, sunColor, glowStrength);
     float fogDistance = max(distanceWS / max(1.0, atmosphere.fogDistance), 1e-6);
     float fog = 1.0 - exp(-pow(fogDistance, 1.45));
-    return lerp(color, fogTarget, (half)fog);
+    half3 legacyResult = lerp(color, fogTarget, (half)fog);
+    half physWeight = GetOceanPhysicalAtmosphereWeight();
+    UNITY_BRANCH
+    if (physWeight > 0.0001h)
+    {
+        half totalTrans, froxelTrans, saltTrans;
+        half3 inscatter;
+        float3 positionWS = GetCameraPositionWS() + rayToSurface * distanceWS;
+        EvaluateOceanAerialFogTerms(positionWS, distanceWS, rayToSurface, atmosphere, sunDirection,
+                                    sunColor, glowStrength, totalTrans, inscatter, froxelTrans, saltTrans);
+        return lerp(legacyResult, ApplyOceanAerialFog(color, totalTrans, inscatter), physWeight);
+    }
+    return legacyResult;
 }
 
 half3 UnapplyAtmosphereFogWithSun(half3 foggedColor, float distanceWS, float3 rayToSurface,
-    OceanAtmosphere atmosphere, float3 sunDirection, half3 sunColor, half glowStrength)
+                                  OceanAtmosphere atmosphere, float3 sunDirection, half3 sunColor, half glowStrength)
 {
     float3 horizonRay = normalize(float3(rayToSurface.x, max(0.0, rayToSurface.y), rayToSurface.z));
     half3 fogTarget = atmosphere.fogColor
         + EvaluateSunAtmosphereScatter(horizonRay, atmosphere, sunDirection, sunColor, glowStrength);
     float fogDistance = max(distanceWS / max(1.0, atmosphere.fogDistance), 1e-6);
     float fog = 1.0 - exp(-pow(fogDistance, 1.45));
-    return max(0.0h, (foggedColor - fogTarget * (half)fog) * (half)rcp(max(0.15, 1.0 - fog)));
+    half3 legacyResult = max(0.0h, (foggedColor - fogTarget * (half)fog) * (half)rcp(max(0.15, 1.0 - fog)));
+    half physWeight = GetOceanPhysicalAtmosphereWeight();
+    UNITY_BRANCH
+    if (physWeight > 0.0001h)
+    {
+        half totalTrans, froxelTrans, saltTrans;
+        half3 inscatter;
+        float3 positionWS = GetCameraPositionWS() + rayToSurface * distanceWS;
+        EvaluateOceanAerialFogTerms(positionWS, distanceWS, rayToSurface, atmosphere, sunDirection,
+                                    sunColor, glowStrength, totalTrans, inscatter, froxelTrans, saltTrans);
+        return lerp(legacyResult, InvertOceanAerialFog(foggedColor, totalTrans, inscatter), physWeight);
+    }
+    return legacyResult;
 }
 
 struct OceanCloudParams

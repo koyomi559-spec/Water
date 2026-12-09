@@ -1,0 +1,363 @@
+#pragma kernel CS_Transmittance
+#pragma kernel CS_MultiScatter
+#pragma kernel CS_SkyView
+#pragma kernel CS_SkyEnvOcta
+#pragma kernel CS_AerialPerspective
+
+static const float kPi = 3.14159265359;
+static const float kPlanetRadiusKm = 6360.0;
+static const float kAtmosphereRadiusKm = 6460.0;
+static const float kHorizonDistanceSq = (6460.0 - 6360.0) * (6460.0 + 6360.0);
+static const float3 kGroundAlbedo = float3(0.04, 0.08, 0.14);
+static const uint kTransmittanceSteps = 64;
+static const uint kMultiScatterDirections = 64;
+static const uint kMultiScatterSteps = 20;
+static const uint kSkyViewSteps = 32;
+static const uint kAerialSlices = 32;
+static const float3 kDeepSeaTint = float3(0.18, 0.28, 0.36);
+
+SamplerState sampler_LinearClamp;
+Texture2D<float4> _TransmittanceLut;
+Texture2D<float4> _MultiScatterLut;
+Texture2D<float4> _SkyViewLut;
+RWTexture2D<float4> _TransmittanceLutOut;
+RWTexture2D<float4> _MultiScatterLutOut;
+RWTexture2D<float4> _SkyViewLutOut;
+RWTexture2D<float4> _SkyEnvOctaOut;
+RWTexture3D<float4> _AerialPerspectiveLutOut;
+
+float4 _OceanAtmoRayleighMie;
+float4 _OceanAtmoFogParams;
+float4 _OceanAtmoSkyTint;
+float4 _OceanAtmoNightColor;
+float4 _OceanAtmoSunDirection;
+float _OceanAtmoViewHeightKm;
+float4x4 _OceanAerialInvViewProj;
+float4 _OceanAerialCamPos;
+float4 _OceanAerialParams;
+float3 _OceanAerialCameraForward;
+float _OceanAerialOrthographic;
+float _OceanAerialFarClip;
+Texture2D<float4> _OceanCloudShadowMap;
+float4x4 _OceanCloudShadowMatrix;
+float4 _OceanCloudShadowParams;
+float _OceanAerialCloudFlipY;
+
+struct Medium
+{
+    float3 rayleigh;
+    float mie;
+    float3 extinction;
+};
+
+Medium SampleMedium(float heightKm)
+{
+    float h = max(0.0, heightKm);
+    float rayleighDensity = exp(-h / 8.0) * _OceanAtmoRayleighMie.x;
+    float mieDensity = exp(-h / 1.2) * _OceanAtmoRayleighMie.y;
+    float ozoneDensity = max(0.0, 1.0 - abs(h - 25.0) / 15.0) * _OceanAtmoRayleighMie.w;
+    Medium medium;
+    medium.rayleigh = float3(5.802e-3, 13.558e-3, 33.100e-3) * rayleighDensity;
+    medium.mie = 3.996e-3 * mieDensity;
+    medium.extinction = medium.rayleigh + 4.440e-3 * mieDensity
+        + float3(0.650e-3, 1.881e-3, 0.085e-3) * ozoneDensity;
+    return medium;
+}
+
+float TopDistance(float r, float mu)
+{
+    float projection = r * mu;
+    return max(0.0, sqrt(max(0.0, projection * projection
+        + (kAtmosphereRadiusKm - r) * (kAtmosphereRadiusKm + r))) - projection);
+}
+
+float GroundDistance(float r, float mu)
+{
+    float rhoSq = (r - kPlanetRadiusKm) * (r + kPlanetRadiusKm);
+    float projection = r * mu;
+    float discriminant = projection * projection - rhoSq;
+    if (projection >= 0.0 || discriminant < 0.0)
+        return -1.0;
+    return rhoSq / max(1e-6, sqrt(discriminant) - projection);
+}
+
+float2 TransmittanceUV(float r, float mu)
+{
+    float H = sqrt(kHorizonDistanceSq);
+    float rho = sqrt(max(0.0, (r - kPlanetRadiusKm) * (r + kPlanetRadiusKm)));
+    float dMin = kAtmosphereRadiusKm - r;
+    float d = TopDistance(r, mu);
+    float2 uv = saturate(float2((d - dMin) / max(rho + H - dMin, 1e-5), rho / H));
+    return (0.5 + uv * float2(255.0, 63.0)) / float2(256.0, 64.0);
+}
+
+float3 SunTransmittance(float r, float mu)
+{
+    if (GroundDistance(r, mu) >= 0.0)
+        return 0.0;
+    return _TransmittanceLut.SampleLevel(sampler_LinearClamp, TransmittanceUV(r, mu), 0).rgb;
+}
+
+float3 MultiScatter(float r, float mu)
+{
+    float2 uv = saturate(float2(0.5 + 0.5 * mu, (r - kPlanetRadiusKm - 0.01) / 99.98));
+    return _MultiScatterLut.SampleLevel(sampler_LinearClamp, uv, 0).rgb;
+}
+
+float2 ScatteringPhases(float cosine)
+{
+    float c = clamp(cosine, -1.0, 1.0);
+    float g = clamp(_OceanAtmoRayleighMie.z, 0.2, 0.95);
+    float gSq = g * g;
+    float phaseR = (3.0 / (16.0 * kPi)) * (1.0 + c * c);
+    float phaseM = (3.0 / (8.0 * kPi)) * (1.0 - gSq) * (1.0 + c * c)
+        / ((2.0 + gSq) * pow(max(1e-4, 1.0 + gSq - 2.0 * g * c), 1.5));
+    return float2(phaseR, phaseM);
+}
+
+float3 SegmentIntegral(float3 extinction, float dt, out float3 segmentTrans)
+{
+    float3 opticalDepth = extinction * dt;
+    segmentTrans = exp(-opticalDepth);
+    // The Taylor form preserves the zero-extinction limit for short froxel steps.
+    float3 series = dt * (1.0 - 0.5 * opticalDepth);
+    float3 integral = (1.0 - segmentTrans) / max(extinction, 1e-6);
+    return lerp(series, integral, step(1e-3, opticalDepth));
+}
+
+float3 RayPosition(float r, float3 dir, float t)
+{
+    return float3(0.0, r, 0.0) + dir * t;
+}
+
+[numthreads(8, 8, 1)]
+void CS_Transmittance(uint3 id : SV_DispatchThreadID)
+{
+    float2 uv = float2(id.xy) / float2(255.0, 63.0);
+    float rho = sqrt(kHorizonDistanceSq) * uv.y;
+    float r = sqrt(rho * rho + kPlanetRadiusKm * kPlanetRadiusKm);
+    float d = lerp(kAtmosphereRadiusKm - r, rho + sqrt(kHorizonDistanceSq), uv.x);
+    float mu = clamp((kHorizonDistanceSq - rho * rho - d * d) / max(2.0 * r * d, 1e-5), -1.0, 1.0);
+    float3 dir = float3(sqrt(max(0.0, 1.0 - mu * mu)), mu, 0.0);
+    float3 opticalDepth = 0.0;
+    float t0 = 0.0;
+    [loop]
+    for (uint i = 0; i < kTransmittanceSteps; ++i)
+    {
+        float s = (i + 1.0) / kTransmittanceSteps;
+        float t1 = d * s * s;
+        float h = length(RayPosition(r, dir, 0.5 * (t0 + t1))) - kPlanetRadiusKm;
+        opticalDepth += SampleMedium(h).extinction * (t1 - t0);
+        t0 = t1;
+    }
+    _TransmittanceLutOut[id.xy] = float4(exp(-opticalDepth), 1.0);
+}
+
+[numthreads(8, 8, 1)]
+void CS_MultiScatter(uint3 id : SV_DispatchThreadID)
+{
+    float2 uv = (float2(id.xy) + 0.5) / 32.0;
+    float sunY = 2.0 * uv.x - 1.0;
+    float3 sun = float3(sqrt(max(0.0, 1.0 - sunY * sunY)), sunY, 0.0);
+    float r = lerp(kPlanetRadiusKm + 0.01, kAtmosphereRadiusKm - 0.01, uv.y);
+    float3 luminanceSum = 0.0;
+    float3 transferSum = 0.0;
+    [loop]
+    for (uint direction = 0; direction < kMultiScatterDirections; ++direction)
+    {
+        float y = 1.0 - 2.0 * (direction + 0.5) / kMultiScatterDirections;
+        float angle = direction * 2.39996323;
+        float radial = sqrt(max(0.0, 1.0 - y * y));
+        float3 dir = float3(radial * cos(angle), y, radial * sin(angle));
+        float ground = GroundDistance(r, y);
+        float end = ground >= 0.0 ? ground : TopDistance(r, y);
+        float dt = end / kMultiScatterSteps;
+        float3 trans = 1.0;
+        [loop]
+        for (uint i = 0; i < kMultiScatterSteps; ++i)
+        {
+            float3 pos = RayPosition(r, dir, (i + 0.5) * dt);
+            float sampleR = length(pos);
+            Medium medium = SampleMedium(sampleR - kPlanetRadiusKm);
+            float mu = dot(pos, sun) / sampleR;
+            float3 segmentTrans;
+            float3 transfer = trans * SegmentIntegral(medium.extinction, dt, segmentTrans)
+                * (medium.rayleigh + medium.mie);
+            luminanceSum += transfer * SunTransmittance(sampleR, mu) * (0.25 / kPi);
+            transferSum += transfer;
+            trans *= segmentTrans;
+        }
+        if (ground >= 0.0)
+        {
+            float3 groundNormal = normalize(RayPosition(r, dir, ground));
+            float mu = saturate(dot(groundNormal, sun));
+            luminanceSum += trans * kGroundAlbedo * SunTransmittance(kPlanetRadiusKm, mu) * (mu / kPi);
+        }
+    }
+    float3 radiance = (luminanceSum / kMultiScatterDirections)
+        / max(0.05, 1.0 - transferSum / kMultiScatterDirections);
+    _MultiScatterLutOut[id.xy] = float4(max(0.0, radiance), 1.0);
+}
+
+float3 IntegrateSky(float r, float3 dir, float3 sun)
+{
+    float ground = GroundDistance(r, dir.y);
+    float end = ground >= 0.0 ? ground : TopDistance(r, dir.y);
+    float2 phase = ScatteringPhases(dot(dir, sun));
+    float3 trans = 1.0;
+    float3 radiance = 0.0;
+    float t0 = 0.0;
+    [loop]
+    for (uint i = 0; i < kSkyViewSteps; ++i)
+    {
+        float s = (i + 1.0) / kSkyViewSteps;
+        float t1 = end * s * s;
+        float3 pos = RayPosition(r, dir, 0.5 * (t0 + t1));
+        float sampleR = length(pos);
+        Medium medium = SampleMedium(sampleR - kPlanetRadiusKm);
+        float mu = dot(pos, sun) / sampleR;
+        float3 source = (medium.rayleigh * phase.x + medium.mie * phase.y) * SunTransmittance(sampleR, mu)
+            + (medium.rayleigh + medium.mie) * MultiScatter(sampleR, mu);
+        float3 segmentTrans;
+        radiance += trans * source * SegmentIntegral(medium.extinction, t1 - t0, segmentTrans);
+        trans *= segmentTrans;
+        t0 = t1;
+    }
+    if (ground >= 0.0)
+    {
+        float mu = saturate(dot(normalize(RayPosition(r, dir, ground)), sun));
+        radiance += trans * kGroundAlbedo * SunTransmittance(kPlanetRadiusKm, mu) * (mu / kPi);
+    }
+    return radiance;
+}
+
+[numthreads(8, 8, 1)]
+void CS_SkyView(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= 192u || id.y >= 108u) return;
+    float phi = (id.x / 191.0) * kPi;
+    float s = 2.0 * ((id.y + 0.5) / 108.0) - 1.0;
+    float beta = sign(s) * s * s * (0.5 * kPi);
+    float3 dir = float3(cos(beta) * cos(phi), sin(beta), cos(beta) * sin(phi));
+    float sunY = _OceanAtmoSunDirection.y;
+    float3 sun = float3(sqrt(max(0.0, 1.0 - sunY * sunY)), sunY, 0.0);
+    float r = kPlanetRadiusKm + _OceanAtmoViewHeightKm;
+    float3 radiance = IntegrateSky(r, dir, sun);
+    if (beta < 0.0)
+    {
+        float3 horizon = IntegrateSky(r, float3(cos(phi), 0.0, sin(phi)), sun);
+        float fade = smoothstep(0.0, 0.12, -beta);
+        radiance = lerp(horizon, lerp(radiance, horizon * kDeepSeaTint, fade), fade);
+    }
+    radiance *= _OceanAtmoFogParams.z * _OceanAtmoSkyTint.rgb;
+    // Leave Bloom headroom for the separately shaded solar disk without shifting the sky hue.
+    float peak = max(radiance.r, max(radiance.g, radiance.b));
+    if (peak > 0.8)
+        radiance *= (0.8 + 0.18 * (1.0 - exp(-(peak - 0.8) / 0.18))) / peak;
+    float daylight = smoothstep(-0.12, 0.05, sunY);
+    _SkyViewLutOut[id.xy] = float4(lerp(_OceanAtmoNightColor.rgb, radiance, daylight), 1.0);
+}
+
+float2 OceanOctahedralSign(float2 value)
+{
+    return step(0.0, value) * 2.0 - 1.0;
+}
+
+float3 DecodeOceanOctahedral(float2 uv)
+{
+    float2 p = uv * 2.0 - 1.0;
+    float3 n = float3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y);
+    if (n.y < 0.0)
+        n.xz = (1.0 - abs(p.yx)) * OceanOctahedralSign(p);
+    return normalize(n);
+}
+
+float2 SkyViewUV(float3 ray, float3 sun)
+{
+    float2 rayH = ray.xz * rsqrt(max(1e-8, dot(ray.xz, ray.xz)));
+    float2 sunH = sun.xz * rsqrt(max(1e-8, dot(sun.xz, sun.xz)));
+    float u = acos(clamp(dot(rayH, sunH), -1.0, 1.0)) / kPi;
+    float beta = asin(clamp(ray.y, -1.0, 1.0));
+    float v = 0.5 + 0.5 * sign(beta) * sqrt(abs(beta) / (0.5 * kPi));
+    return float2((0.5 + u * 191.0) / 192.0, clamp(v, 0.5 / 108.0, 1.0 - 0.5 / 108.0));
+}
+
+[numthreads(8, 8, 1)]
+void CS_SkyEnvOcta(uint3 id : SV_DispatchThreadID)
+{
+    float3 dir = DecodeOceanOctahedral((float2(id.xy) + 0.5) / 128.0);
+    float2 uv = SkyViewUV(dir, _OceanAtmoSunDirection.xyz);
+    uv.y = max(0.5, uv.y);
+    float3 sky = _SkyViewLut.SampleLevel(sampler_LinearClamp, uv, 0).rgb;
+    sky *= lerp(1.0, kDeepSeaTint, smoothstep(0.0, 0.25, -dir.y));
+    _SkyEnvOctaOut[id.xy] = float4(sky, 1.0);
+}
+
+float SampleAerialCloudTransmittance(float3 positionWS)
+{
+    float transmittance = 1.0;
+    if (_OceanCloudShadowParams.y > 0.5)
+    {
+        float4 clip = mul(_OceanCloudShadowMatrix, float4(positionWS, 1.0));
+        if (clip.w > 0.0)
+        {
+            float3 ndc = clip.xyz / clip.w;
+            float2 uv = ndc.xy * 0.5 + 0.5;
+            if (all(uv >= 0.0) && all(uv <= 1.0) && ndc.z >= 0.0 && ndc.z <= 1.0)
+            {
+                uv.y = lerp(uv.y, 1.0 - uv.y, _OceanAerialCloudFlipY);
+                float cloudTrans = _OceanCloudShadowMap.SampleLevel(sampler_LinearClamp, uv, 0).r;
+                transmittance = lerp(1.0, saturate(cloudTrans), saturate(_OceanCloudShadowParams.x));
+            }
+        }
+    }
+    return transmittance;
+}
+
+[numthreads(8, 8, 1)]
+void CS_AerialPerspective(uint3 id : SV_DispatchThreadID)
+{
+    float2 uv = (float2(id.xy) + 0.5) / 32.0;
+    float4 farClip = mul(_OceanAerialInvViewProj, float4(uv * 2.0 - 1.0, _OceanAerialFarClip, 1.0));
+    float3 toFar = farClip.xyz / farClip.w - _OceanAerialCamPos.xyz;
+    float3 rayDir = normalize(toFar);
+    float3 rayOrigin = _OceanAerialCamPos.xyz;
+    if (_OceanAerialOrthographic > 0.5)
+    {
+        rayDir = _OceanAerialCameraForward;
+        rayOrigin += toFar - rayDir * dot(toFar, rayDir);
+    }
+    float3 sun = _OceanAtmoSunDirection.xyz;
+    float2 phase = ScatteringPhases(dot(rayDir, sun));
+    float daylight = smoothstep(-0.12, 0.05, sun.y);
+    float jitter = 0.5;
+    if (_OceanAerialParams.w > 0.5)
+    {
+        float2 sampleXY = float2(id.xy) + 5.588238 * _OceanAerialParams.w;
+        jitter = frac(52.9829189 * frac(dot(sampleXY, float2(0.06711056, 0.00583715))));
+    }
+    float3 trans = 1.0;
+    float3 inscatter = 0.0;
+    [loop]
+    for (uint slice = 0; slice < kAerialSlices; ++slice)
+    {
+        float s0 = (float)slice / kAerialSlices;
+        float s1 = (slice + 1.0) / kAerialSlices;
+        float t0 = _OceanAerialParams.y * s0 * s0;
+        float t1 = _OceanAerialParams.y * s1 * s1;
+        float dtKm = (t1 - t0) * 0.001;
+        float3 samplePosWS = rayOrigin + rayDir * lerp(t0, t1, jitter);
+        float hKm = max(0.002, samplePosWS.y * 0.001 + 0.01);
+        float r = min(kAtmosphereRadiusKm, kPlanetRadiusKm + hKm);
+        Medium medium = SampleMedium(hKm);
+        float cloudTrans = SampleAerialCloudTransmittance(samplePosWS);
+        float3 source = (medium.rayleigh * phase.x + medium.mie * phase.y)
+            * (SunTransmittance(r, sun.y) * cloudTrans)
+            + (medium.rayleigh + medium.mie) * MultiScatter(r, sun.y);
+        float3 segmentTrans;
+        inscatter += trans * source * SegmentIntegral(medium.extinction, dtKm, segmentTrans);
+        trans *= segmentTrans;
+        float3 exposed = inscatter * (_OceanAtmoFogParams.z * daylight) * _OceanAtmoSkyTint.rgb;
+        _AerialPerspectiveLutOut[uint3(id.xy, slice)] = float4(exposed, dot(trans, float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)));
+    }
+}

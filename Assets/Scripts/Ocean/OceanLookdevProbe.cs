@@ -64,9 +64,21 @@ namespace Water.Ocean
                     {
                         foreach (var atmosphere in root.GetComponentsInChildren<OceanAtmosphereController>())
                         {
-                            if (atmosphere.isActiveAndEnabled)
-                                atmosphere.SetCloudTime(targetTimeSeconds);
+                            if (!atmosphere.isActiveAndEnabled)
+                                continue;
+                            atmosphere.SetCloudTime(targetTimeSeconds);
+                            atmosphere.ApplyCurrentGlobalsOnly();
                         }
+                    }
+                    var atmosphereFeature = OceanAtmosphereRendererFeature.ActiveInstance;
+                    if (atmosphereFeature != null && OceanAtmosphereController.ActiveController != null
+                        && OceanAtmosphereController.ActiveController.gameObject.scene == scene
+                        && OceanAtmosphereController.ActiveController.UsePhysicalAtmosphere)
+                    {
+                        Camera camera = cameraOverride != null ? cameraOverride : Camera.main;
+                        Vector3 sunDirection = Shader.GetGlobalVector(OceanAtmosphereController.PhysicalSunDirectionId);
+                        atmosphereFeature.MarkDirty();
+                        atmosphereFeature.RefreshLutsImmediate(sunDirection, camera != null ? camera.transform.position.y : 12f);
                     }
                 }
             }

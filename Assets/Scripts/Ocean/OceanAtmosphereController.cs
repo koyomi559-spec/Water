@@ -36,6 +36,19 @@ namespace Water.Ocean
         public Color cloudShadowColor;
         [Range(0.35f, 0.85f)] public float cloudPhaseG;
         public Vector2 cloudWindSpeed;
+
+        [Range(0f, 1f)] public float physicalAtmosphereWeight;
+        [Min(0f)] public float rayleighScale;
+        [Min(0f)] public float mieScatteringScale;
+        [Range(0.2f, 0.95f)] public float mieAnisotropy;
+        [Min(0f)] public float ozoneScale;
+        [Min(0.001f)] public float atmosphereExposure;
+        [Min(0f)] public float seaSaltFogDensity;
+        [Min(0.005f)] public float seaSaltFogHeightFalloff;
+        [Min(0f)] public float sunDiskIntensity;
+        public Color skyTint;
+        public Color nightSkyColor;
+        public Color sunArtisticTint;
     }
 
     [ExecuteAlways]
@@ -62,6 +75,21 @@ namespace Water.Ocean
         [SerializeField] private OceanBuoyBeaconController buoyBeacon;
 
         public BuiltInOceanProfile ActiveProfile => activeProfile;
+        public static OceanAtmosphereController ActiveController { get; private set; }
+        public int DirtyVersion { get; private set; }
+
+        public bool UsePhysicalAtmosphere
+        {
+            get => GetProfileSettings(activeProfile).physicalAtmosphereWeight > 0.0001f;
+            set
+            {
+                ref AtmosphereProfileSettings profile = ref GetStoredProfile(activeProfile);
+                var settings = GetProfileSettings(activeProfile);
+                settings.physicalAtmosphereWeight = value ? 1f : 0f;
+                profile = settings;
+                ApplyCurrentGlobalsOnly();
+            }
+        }
         public event Action<BuiltInOceanProfile> ProfileApplied;
 
         private static readonly int AtmosphereWeightId = Shader.PropertyToID("_OceanGlobalAtmosphereWeight");
@@ -77,6 +105,14 @@ namespace Water.Ocean
         private static readonly int CloudShadowColorId = Shader.PropertyToID("_OceanCloudShadowColor");
         private static readonly int WetnessGlobalParamsId = Shader.PropertyToID("_OceanWetnessGlobalParams");
 
+        internal static readonly int PhysicalWeightId = Shader.PropertyToID("_OceanPhysAtmosphereWeight");
+        internal static readonly int RayleighMieId = Shader.PropertyToID("_OceanAtmoRayleighMie");
+        internal static readonly int PhysicalFogId = Shader.PropertyToID("_OceanAtmoFogParams");
+        internal static readonly int SkyTintId = Shader.PropertyToID("_OceanAtmoSkyTint");
+        internal static readonly int NightColorId = Shader.PropertyToID("_OceanAtmoNightColor");
+        internal static readonly int PhysicalSunDirectionId = Shader.PropertyToID("_OceanAtmoSunDirection");
+        private static readonly int SkyDebugModeId = Shader.PropertyToID("_OceanSkyDebugMode");
+
         private double cloudTime;
         private MeshRenderer runtimeMaterialRenderer;
         private Material originalMaterial;
@@ -84,16 +120,17 @@ namespace Water.Ocean
 
         public static AtmosphereProfileSettings CreateBuiltInProfile(BuiltInOceanProfile profile)
         {
+            AtmosphereProfileSettings settings;
             switch (profile)
             {
                 case BuiltInOceanProfile.GoldenCinematic:
-                    return new AtmosphereProfileSettings
+                    settings = new AtmosphereProfileSettings
                     {
-                        sunPitchDegrees = 7.5f, sunYawDegrees = 164f,
+                        sunPitchDegrees = 6.5f, sunYawDegrees = 164f,
                         sunColor = new Color(1f, 0.78f, 0.52f), sunIntensity = 2.25f,
                         horizonColor = new Color(0.88f, 0.62f, 0.42f),
                         zenithColor = new Color(0.055f, 0.145f, 0.34f),
-                        fogColor = new Color(0.88f, 0.62f, 0.42f), fogDistance = 420f, ambientScale = 0.62f,
+                        fogColor = new Color(0.88f, 0.62f, 0.42f), fogDistance = 420f, ambientScale = 0.72f,
                         ambientSkyColor = new Color(0.36f, 0.49f, 0.74f),
                         ambientEquatorColor = new Color(0.44f, 0.34f, 0.30f),
                         ambientGroundColor = new Color(0.16f, 0.18f, 0.26f),
@@ -103,16 +140,22 @@ namespace Water.Ocean
                         cloudDetailWarp = 0.62f, cloudHorizonFade = 0.74f,
                         cloudLightColor = new Color(1f, 0.95f, 0.88f), cloudMultiScatter = 0.24f,
                         cloudShadowColor = new Color(0.32f, 0.43f, 0.80f), cloudPhaseG = 0.71f,
-                        cloudWindSpeed = new Vector2(12f, 5f)
+                        cloudWindSpeed = new Vector2(12f, 5f),
+                        physicalAtmosphereWeight = 1f,
+                        rayleighScale = 1.30f, mieScatteringScale = 1.55f, mieAnisotropy = 0.86f, ozoneScale = 1.15f,
+                        atmosphereExposure = 5.4f, seaSaltFogDensity = 0.0018f, seaSaltFogHeightFalloff = 0.036f,
+                        sunDiskIntensity = 24f, skyTint = new Color(1.06f, 0.94f, 0.98f),
+                        sunArtisticTint = new Color(1.35f, 1.35f, 1.25f), nightSkyColor = new Color(0.008f, 0.014f, 0.030f)
                     };
+                    break;
                 case BuiltInOceanProfile.CrystalShallows:
-                    return new AtmosphereProfileSettings
+                    settings = new AtmosphereProfileSettings
                     {
-                        sunPitchDegrees = 32f, sunYawDegrees = 152f,
-                        sunColor = new Color(1f, 0.96f, 0.90f), sunIntensity = 2.15f,
+                        sunPitchDegrees = 35f, sunYawDegrees = 152f,
+                        sunColor = new Color(1f, 0.96f, 0.90f), sunIntensity = 2.25f,
                         horizonColor = new Color(0.62f, 0.82f, 0.94f),
                         zenithColor = new Color(0.07f, 0.32f, 0.72f),
-                        fogColor = new Color(0.62f, 0.82f, 0.94f), fogDistance = 520f, ambientScale = 0.74f,
+                        fogColor = new Color(0.62f, 0.82f, 0.94f), fogDistance = 520f, ambientScale = 0.82f,
                         ambientSkyColor = new Color(0.49f, 0.67f, 0.85f),
                         ambientEquatorColor = new Color(0.48f, 0.60f, 0.62f),
                         ambientGroundColor = new Color(0.23f, 0.25f, 0.24f),
@@ -122,16 +165,22 @@ namespace Water.Ocean
                         cloudDetailWarp = 0.32f, cloudHorizonFade = 0.82f,
                         cloudLightColor = new Color(1f, 0.99f, 0.96f), cloudMultiScatter = 0.40f,
                         cloudShadowColor = new Color(0.72f, 0.81f, 0.95f), cloudPhaseG = 0.62f,
-                        cloudWindSpeed = new Vector2(7f, 2f)
+                        cloudWindSpeed = new Vector2(7f, 2f),
+                        physicalAtmosphereWeight = 1f,
+                        rayleighScale = 0.85f, mieScatteringScale = 0.80f, mieAnisotropy = 0.72f, ozoneScale = 0.55f,
+                        atmosphereExposure = 6.2f, seaSaltFogDensity = 0.0012f, seaSaltFogHeightFalloff = 0.042f,
+                        sunDiskIntensity = 18f, skyTint = new Color(0.84f, 0.98f, 1.06f),
+                        sunArtisticTint = new Color(1.02f, 1.14f, 1.38f), nightSkyColor = new Color(0.008f, 0.015f, 0.032f)
                     };
+                    break;
                 case BuiltInOceanProfile.NordicStorm:
-                    return new AtmosphereProfileSettings
+                    settings = new AtmosphereProfileSettings
                     {
-                        sunPitchDegrees = 12f, sunYawDegrees = 162f,
+                        sunPitchDegrees = 14f, sunYawDegrees = 162f,
                         sunColor = new Color(0.76f, 0.84f, 0.92f), sunIntensity = 0.95f,
                         horizonColor = new Color(0.28f, 0.34f, 0.39f),
                         zenithColor = new Color(0.09f, 0.13f, 0.18f),
-                        fogColor = new Color(0.28f, 0.34f, 0.39f), fogDistance = 240f, ambientScale = 0.52f,
+                        fogColor = new Color(0.28f, 0.34f, 0.39f), fogDistance = 240f, ambientScale = 0.74f,
                         ambientSkyColor = new Color(0.25f, 0.31f, 0.37f),
                         ambientEquatorColor = new Color(0.20f, 0.25f, 0.28f),
                         ambientGroundColor = new Color(0.10f, 0.13f, 0.16f),
@@ -141,20 +190,111 @@ namespace Water.Ocean
                         cloudDetailWarp = 0.72f, cloudHorizonFade = 0.65f,
                         cloudLightColor = new Color(0.88f, 0.95f, 1f), cloudMultiScatter = 0.18f,
                         cloudShadowColor = new Color(0.49f, 0.57f, 0.67f), cloudPhaseG = 0.68f,
-                        cloudWindSpeed = new Vector2(23f, 9f)
+                        cloudWindSpeed = new Vector2(23f, 9f),
+                        physicalAtmosphereWeight = 1f,
+                        rayleighScale = 0.52f, mieScatteringScale = 2.65f, mieAnisotropy = 0.78f, ozoneScale = 0.35f,
+                        atmosphereExposure = 2.95f, seaSaltFogDensity = 0.0044f, seaSaltFogHeightFalloff = 0.022f,
+                        sunDiskIntensity = 10f, skyTint = new Color(0.46f, 0.62f, 0.84f),
+                        sunArtisticTint = new Color(0.76f, 0.94f, 1.38f), nightSkyColor = new Color(0.006f, 0.009f, 0.016f)
                     };
+                    break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(profile), profile, "Unknown ocean profile.");
             }
+            DerivePhysicalLighting(ref settings);
+            return settings;
         }
 
-        public AtmosphereProfileSettings GetProfileSettings(BuiltInOceanProfile profile) => profile switch
+        public static Color EvaluatePhysicalSunTransmittance(float sunPitchDegrees, float rayleighScale,
+            float mieScatteringScale, float ozoneScale, float viewHeightKm = 0.01f)
         {
-            BuiltInOceanProfile.GoldenCinematic => goldenCinematic,
-            BuiltInOceanProfile.CrystalShallows => crystalShallows,
-            BuiltInOceanProfile.NordicStorm => nordicStorm,
-            _ => throw new ArgumentOutOfRangeException(nameof(profile), profile, "Unknown ocean profile.")
-        };
+            const double planetRadius = 6360.0;
+            const double atmosphereRadius = 6460.0;
+            const int steps = 64;
+            float pitch = Mathf.Clamp(FiniteOr(sunPitchDegrees, 0f), -90f, 90f);
+            float belowHorizonFade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-6f, 0f, pitch));
+            double r = planetRadius + Mathf.Clamp(FiniteOr(viewHeightKm, 0.01f), 0f, 100f);
+            double projection = r * Math.Sin(Math.Max(0.0, pitch) * Math.PI / 180.0);
+            double distance = Math.Sqrt(projection * projection
+                + (atmosphereRadius - r) * (atmosphereRadius + r)) - projection;
+
+            double rayleigh = 0.0, mie = 0.0, ozone = 0.0;
+            double t0 = 0.0;
+            for (int i = 1; i <= steps; i++)
+            {
+                double s = (double)i / steps;
+                double t1 = distance * s * s;
+                double midpoint = 0.5 * (t0 + t1);
+                double h = Math.Max(0.0, Math.Sqrt(r * r + midpoint * (midpoint + 2.0 * projection)) - planetRadius);
+                double dt = t1 - t0;
+                rayleigh += Math.Exp(-h / 8.0) * dt;
+                mie += Math.Exp(-h / 1.2) * dt;
+                ozone += Math.Max(0.0, 1.0 - Math.Abs(h - 25.0) / 15.0) * dt;
+                t0 = t1;
+            }
+
+            rayleigh *= NonNegative(rayleighScale);
+            mie *= 0.004440 * NonNegative(mieScatteringScale);
+            ozone *= NonNegative(ozoneScale);
+            return new Color(
+                belowHorizonFade * (float)Math.Exp(-0.005802 * rayleigh - mie - 0.000650 * ozone),
+                belowHorizonFade * (float)Math.Exp(-0.013558 * rayleigh - mie - 0.001881 * ozone),
+                belowHorizonFade * (float)Math.Exp(-0.033100 * rayleigh - mie - 0.000085 * ozone));
+        }
+
+        public static void DerivePhysicalLighting(ref AtmosphereProfileSettings settings)
+        {
+            Color sunlight = EvaluatePhysicalSunTransmittance(settings.sunPitchDegrees,
+                settings.rayleighScale, settings.mieScatteringScale, settings.ozoneScale);
+            settings.sunColor = NonNegativeRgb(sunlight * settings.sunArtisticTint);
+
+            // Convert vertical and grazing optical depths to diffuse tints for Unity's Trilight ambient.
+            Color zenith = EvaluatePhysicalSunTransmittance(90f, settings.rayleighScale, settings.mieScatteringScale, settings.ozoneScale);
+            Color horizon = EvaluatePhysicalSunTransmittance(4f, settings.rayleighScale, settings.mieScatteringScale, settings.ozoneScale);
+            float day = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-7f, 9f, settings.sunPitchDegrees));
+            Color diffuseSun = Color.Lerp(new Color(0.35f, 0.42f, 0.52f), sunlight, 0.5f);
+            float exposure = NonNegative(settings.atmosphereExposure);
+            settings.ambientSkyColor = NonNegativeRgb(Color.Lerp(settings.nightSkyColor,
+                (Color.white - zenith) * diffuseSun * settings.skyTint * exposure, day));
+            settings.ambientEquatorColor = NonNegativeRgb(Color.Lerp(settings.nightSkyColor,
+                (Color.white - horizon) * diffuseSun * settings.skyTint * (0.46f * exposure), day));
+            settings.ambientGroundColor = NonNegativeRgb(Color.Lerp(settings.nightSkyColor * 0.5f,
+                settings.ambientEquatorColor * new Color(0.14f, 0.23f, 0.32f), day));
+        }
+
+        public AtmosphereProfileSettings GetProfileSettings(BuiltInOceanProfile profile)
+        {
+            AtmosphereProfileSettings settings = GetStoredProfile(profile);
+            if (settings.atmosphereExposure > 0f)
+                return settings;
+
+            // Unity deserializes fields added to an existing scene as zero. Preserve its authored legacy values.
+            AtmosphereProfileSettings defaults = CreateBuiltInProfile(profile);
+            settings.physicalAtmosphereWeight = defaults.physicalAtmosphereWeight;
+            settings.rayleighScale = defaults.rayleighScale;
+            settings.mieScatteringScale = defaults.mieScatteringScale;
+            settings.mieAnisotropy = defaults.mieAnisotropy;
+            settings.ozoneScale = defaults.ozoneScale;
+            settings.atmosphereExposure = defaults.atmosphereExposure;
+            settings.seaSaltFogDensity = defaults.seaSaltFogDensity;
+            settings.seaSaltFogHeightFalloff = defaults.seaSaltFogHeightFalloff;
+            settings.sunDiskIntensity = defaults.sunDiskIntensity;
+            settings.skyTint = defaults.skyTint;
+            settings.nightSkyColor = defaults.nightSkyColor;
+            settings.sunArtisticTint = defaults.sunArtisticTint;
+            return settings;
+        }
+
+        private ref AtmosphereProfileSettings GetStoredProfile(BuiltInOceanProfile profile)
+        {
+            switch (profile)
+            {
+                case BuiltInOceanProfile.GoldenCinematic: return ref goldenCinematic;
+                case BuiltInOceanProfile.CrystalShallows: return ref crystalShallows;
+                case BuiltInOceanProfile.NordicStorm: return ref nordicStorm;
+                default: throw new ArgumentOutOfRangeException(nameof(profile), profile, "Unknown ocean profile.");
+            }
+        }
 
         public OceanSpectrumPreset GetSpectrumPreset(BuiltInOceanProfile profile) => profile switch
         {
@@ -163,6 +303,22 @@ namespace Water.Ocean
             BuiltInOceanProfile.NordicStorm => nordicStormPreset,
             _ => throw new ArgumentOutOfRangeException(nameof(profile), profile, "Unknown ocean profile.")
         };
+
+        public void SetSunAngles(float pitchDegrees, float yawDegrees, bool derivePhysicalLighting = true)
+        {
+            if (Application.isPlaying && !Application.IsPlaying(this))
+                return;
+
+            ref AtmosphereProfileSettings profile = ref GetStoredProfile(activeProfile);
+            var settings = GetProfileSettings(activeProfile);
+            settings.sunPitchDegrees = Mathf.Clamp(FiniteOr(pitchDegrees, settings.sunPitchDegrees), -90f, 90f);
+            settings.sunYawDegrees = FiniteOr(yawDegrees, settings.sunYawDegrees);
+            if (derivePhysicalLighting)
+                DerivePhysicalLighting(ref settings);
+            profile = settings;
+            ApplySceneLighting(settings, Application.IsPlaying(this));
+            ApplyCurrentGlobalsOnly();
+        }
 
         public void ApplyProfile(BuiltInOceanProfile profile, bool applyBandGenerators = false,
             bool applySceneLighting = true, bool applyOceanMaterial = true)
@@ -176,21 +332,7 @@ namespace Water.Ocean
             ApplyCurrentGlobalsOnly();
 
             if (applySceneLighting)
-            {
-                if (sunLight != null && (!playing || Application.IsPlaying(sunLight)))
-                {
-                    sunLight.transform.rotation = Quaternion.Euler(settings.sunPitchDegrees, settings.sunYawDegrees, 0f);
-                    sunLight.color = settings.sunColor;
-                    sunLight.intensity = Mathf.Max(0f, settings.sunIntensity);
-                }
-
-                RenderSettings.ambientMode = AmbientMode.Trilight;
-                RenderSettings.ambientSkyColor = settings.ambientSkyColor;
-                RenderSettings.ambientEquatorColor = settings.ambientEquatorColor;
-                RenderSettings.ambientGroundColor = settings.ambientGroundColor;
-                RenderSettings.ambientIntensity = Mathf.Max(0f, settings.ambientScale);
-                RenderSettings.reflectionIntensity = Mathf.Clamp01(settings.ambientScale);
-            }
+                ApplySceneLighting(settings, playing);
 
             OceanSpectrumPreset preset = GetSpectrumPreset(profile);
             if (preset != null && oceanSurface != null && (!playing || Application.IsPlaying(oceanSurface)))
@@ -207,6 +349,23 @@ namespace Water.Ocean
             if (buoyBeacon != null)
                 buoyBeacon.ApplyProfile(profile);
             ProfileApplied?.Invoke(profile);
+        }
+
+        private void ApplySceneLighting(AtmosphereProfileSettings settings, bool playing)
+        {
+            if (sunLight != null && (!playing || Application.IsPlaying(sunLight)))
+            {
+                sunLight.transform.rotation = Quaternion.Euler(settings.sunPitchDegrees, settings.sunYawDegrees, 0f);
+                sunLight.color = settings.sunColor;
+                sunLight.intensity = Mathf.Max(0f, settings.sunIntensity);
+            }
+
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = settings.ambientSkyColor;
+            RenderSettings.ambientEquatorColor = settings.ambientEquatorColor;
+            RenderSettings.ambientGroundColor = settings.ambientGroundColor;
+            RenderSettings.ambientIntensity = Mathf.Max(0f, settings.ambientScale);
+            RenderSettings.reflectionIntensity = Mathf.Clamp01(settings.ambientScale);
         }
 
         public void ResetProfilesToBuiltInDefaults()
@@ -240,6 +399,38 @@ namespace Water.Ocean
                 _ => Vector4.zero
             });
             ApplyWindOffset(settings);
+            ApplyPhysicalGlobals(settings);
+        }
+
+        private void ApplyPhysicalGlobals(AtmosphereProfileSettings settings)
+        {
+            float weight = Mathf.Clamp01(NonNegative(settings.physicalAtmosphereWeight));
+            var scatter = new Vector4(NonNegative(settings.rayleighScale), NonNegative(settings.mieScatteringScale),
+                Mathf.Clamp(FiniteOr(settings.mieAnisotropy, 0.8f), 0.2f, 0.95f), NonNegative(settings.ozoneScale));
+            var fog = new Vector4(NonNegative(settings.seaSaltFogDensity),
+                Mathf.Max(0.005f, NonNegative(settings.seaSaltFogHeightFalloff)), NonNegative(settings.atmosphereExposure),
+                NonNegative(settings.sunDiskIntensity));
+            Vector4 tint = NonNegativeRgb(settings.skyTint);
+            Vector4 night = NonNegativeRgb(settings.nightSkyColor);
+            Vector3 direction = -(Quaternion.Euler(FiniteOr(settings.sunPitchDegrees, 0f),
+                FiniteOr(settings.sunYawDegrees, 0f), 0f) * Vector3.forward);
+            var sun = new Vector4(direction.x, direction.y, direction.z, 1f);
+            if (!Shader.GetGlobalFloat(PhysicalWeightId).Equals(weight)
+                || !Shader.GetGlobalVector(RayleighMieId).Equals(scatter)
+                || !Shader.GetGlobalVector(PhysicalFogId).Equals(fog)
+                || !Shader.GetGlobalVector(SkyTintId).Equals(tint)
+                || !Shader.GetGlobalVector(NightColorId).Equals(night)
+                || !Shader.GetGlobalVector(PhysicalSunDirectionId).Equals(sun))
+                ++DirtyVersion;
+
+            if (isActiveAndEnabled)
+                ActiveController = this;
+            Shader.SetGlobalFloat(PhysicalWeightId, weight);
+            Shader.SetGlobalVector(RayleighMieId, scatter);
+            Shader.SetGlobalVector(PhysicalFogId, fog);
+            Shader.SetGlobalVector(SkyTintId, tint);
+            Shader.SetGlobalVector(NightColorId, night);
+            Shader.SetGlobalVector(PhysicalSunDirectionId, sun);
         }
 
         public void SetCloudTime(double timeSeconds)
@@ -251,9 +442,20 @@ namespace Water.Ocean
         public static void ClearGlobalOverrides()
         {
             Shader.SetGlobalFloat(AtmosphereWeightId, 0f);
+            Shader.SetGlobalFloat(PhysicalWeightId, 0f);
+            Shader.SetGlobalFloat(SkyDebugModeId, 0f);
+            Shader.SetGlobalVector(PhysicalSunDirectionId, Vector4.zero);
             Shader.SetGlobalVector(CloudParams0Id, Vector4.zero);
             Shader.SetGlobalVector(WetnessGlobalParamsId, Vector4.zero);
         }
+
+        private static float FiniteOr(float value, float fallback) =>
+            float.IsNaN(value) || float.IsInfinity(value) ? fallback : value;
+
+        private static float NonNegative(float value) => Mathf.Max(0f, FiniteOr(value, 0f));
+
+        private static Color NonNegativeRgb(Color color) =>
+            new Color(NonNegative(color.r), NonNegative(color.g), NonNegative(color.b));
 
         private static Color WithAlpha(Color color, float alpha)
         {
@@ -347,6 +549,10 @@ namespace Water.Ocean
 
         private void OnDisable()
         {
+            if (ActiveController != this)
+                return;
+
+            ActiveController = null;
             if (clearGlobalsOnDisable && (!Application.isPlaying || Application.IsPlaying(this)))
                 ClearGlobalOverrides();
         }

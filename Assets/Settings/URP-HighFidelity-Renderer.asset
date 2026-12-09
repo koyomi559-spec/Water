@@ -69,6 +69,7 @@ MonoBehaviour:
   m_RendererFeatures:
   - {fileID: -1878332245247344467}
   - {fileID: -4260602991430921750}
+  - {fileID: 3437312001274731001}
   m_RendererFeatureMap: adc0de57c6d2eee5ea11cb26274cdfc4
   m_UseNativeRenderPass: 0
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
@@ -118,3 +119,19 @@ MonoBehaviour:
   m_CopyDepthMode: 0
   m_AccurateGbufferNormals: 0
   m_IntermediateTextureMode: 1
+--- !u!114 &3437312001274731001
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 851a6b7bf5aa5e146967eeede305a2b3, type: 3}
+  m_Name: OceanAtmosphere
+  m_EditorClassIdentifier: 
+  m_Active: 1
+  atmosphereCompute: {fileID: 7200000, guid: ba49f636b3d577e4487903d40c39f4d5, type: 3}
+  lutPassEvent: 246
+  aerialPassEvent: 248

@@ -830,9 +830,27 @@ Shader "Water/FFT Ocean"
                 reflected.y = max(0.001, reflected.y);
                 reflected = normalize(reflected);
                 half cloudTrans;
-                half3 sky = SampleAtmosphereSkyWithSunAndClouds(positionWS, reflected, atmosphere,
-                    sun.direction, sun.color, (half)_SunAtmosphereGlow,
-                    saturate(1.0h - (half)envRoughnessRoot * 0.65h), cloudTrans);
+                half cloudDetail = saturate(1.0h - (half)envRoughnessRoot * 0.65h);
+                half3 sky = SampleLegacyAtmosphereSkyWithSun(reflected, atmosphere,
+                    sun.direction, sun.color, (half)_SunAtmosphereGlow);
+                half physWeight = GetOceanPhysicalAtmosphereWeight();
+                UNITY_BRANCH
+                if (physWeight > 0.0001h)
+                {
+                    half3 physicalSky = SampleOceanSkyEnvMap(reflected, envRoughnessRoot);
+                    if (_OceanSkyEnvParams.y < 0.5 && _OceanCloudParams0.x > 0.0001)
+                        physicalSky = EvaluateSkyClouds(positionWS, reflected, physicalSky, atmosphere,
+                            sun.direction, sun.color, cloudDetail, ResolveOceanClouds(), cloudTrans);
+                    if (_OceanCloudParams0.x > 0.0001 && physWeight < 1.0h)
+                        sky = EvaluateSkyClouds(positionWS, reflected, sky, atmosphere,
+                            sun.direction, sun.color, cloudDetail, ResolveOceanClouds(), cloudTrans);
+                    sky = lerp(sky, physicalSky, physWeight);
+                }
+                else if (_OceanCloudParams0.x > 0.0001)
+                {
+                    sky = EvaluateSkyClouds(positionWS, reflected, sky, atmosphere,
+                        sun.direction, sun.color, cloudDetail, ResolveOceanClouds(), cloudTrans);
+                }
                 half probeGate = smoothstep(0.0h, 0.20h, atmosphere.ambientScale);
                 half3 probe = GlossyEnvironmentReflection(reflected, positionWS, envRoughnessRoot, 1.0h, screenUV) * probeGate;
                 half3 reflection = lerp(sky, probe, saturate((half)_SkyProbeBlend));
@@ -1438,6 +1456,25 @@ Shader "Water/FFT Ocean"
                 return rawValidDepth ? half4(saturate(normalizedDepth).xxx, 1.0) : half4(0.0, 0.05, 0.12, 1.0);
             #endif
             #elif defined(_DEBUG_MODE_BANDLOD)
+                UNITY_BRANCH
+                if (_DebugSubMode >= 3.5 && _DebugSubMode < 4.5)
+                {
+                    OceanAtmosphere fogAtmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
+                    if (GetOceanPhysicalAtmosphereWeight() > 0.0001h)
+                    {
+                        Light fogSun = GetMainLight();
+                        half totalTrans, froxelTrans, saltTrans;
+                        half3 inscatter;
+                        EvaluateOceanAerialFogTerms(input.positionWS, distanceWS, -view, fogAtmosphere,
+                            fogSun.direction, fogSun.color, (half)_SunAtmosphereGlow,
+                            totalTrans, inscatter, froxelTrans, saltTrans);
+                        return half4(totalTrans, froxelTrans, saltTrans, 1.0h);
+                    }
+                    float fogDistance = max(distanceWS / max(1.0, fogAtmosphere.fogDistance), 1e-6);
+                    half legacyTrans = (half)exp(-pow(fogDistance, 1.45));
+                    return half4(legacyTrans, 1.0h, legacyTrans, 1.0h);
+                }
+
                 UNITY_BRANCH
                 if (_DebugSubMode >= 4.5 && _DebugSubMode < 5.5)
                     return half4(coastalDebug, 1.0);

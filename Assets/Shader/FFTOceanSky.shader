@@ -24,6 +24,7 @@ Shader "Water/FFT Ocean Sky"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "FFTOceanAtmosphere.hlsl"
@@ -58,6 +59,17 @@ Shader "Water/FFT Ocean Sky"
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, 420.0);
                 // 读取场景主方向光（太阳方向与颜色）
                 Light sun = GetMainLight();
+                float3 physicalSun = ResolveOceanPhysicalSunDirection(sun.direction);
+                UNITY_BRANCH
+                if (_OceanSkyEnvParams.x > 0.5 && _OceanSkyDebugMode > 0.5)
+                {
+                    if (_OceanSkyDebugMode < 1.5)
+                        return half4(SampleOceanSkyViewLut(ray, physicalSun), 1.0h);
+                    if (_OceanSkyDebugMode < 2.5)
+                        return half4(SampleOceanTransmittance(_OceanSkyEnvParams.w, ray.y), 1.0h);
+                    if (_OceanSkyDebugMode < 3.5)
+                        return half4(SampleOceanSkyEnvMap(ray, 0.0), 1.0h);
+                }
                 // 与海面反射/远雾共用的太阳大气米氏散射
                 half cloudTransmittance;
                 half3 sky = SampleAtmosphereSkyWithSunAndClouds(_WorldSpaceCameraPos, ray, atmosphere,
@@ -76,6 +88,17 @@ Shader "Water/FFT Ocean Sky"
                 half coronaMask = (half)pow(max((float)t, 1e-4), 1.4);
                 half3 sunRadiance = sun.color * (((half)innerCorona * coronaMask
                     + (half)(diskCore * 2.4) * diskMask) * (half)upFade * sunUp);
+                half physWeight = GetOceanPhysicalAtmosphereWeight();
+                UNITY_BRANCH
+                if (physWeight > 0.0001h)
+                {
+                    float physicalAlignment = dot(ray, physicalSun);
+                    float physicalDisk = smoothstep(0.999965, 0.999989, physicalAlignment);
+                    float physicalSunUp = smoothstep(-0.08, 0.12, physicalSun.y);
+                    half3 physicalRadiance = SampleOceanTransmittance(_OceanSkyEnvParams.w, physicalSun.y)
+                        * (half)(max(0.0, _OceanAtmoFogParams.w) * physicalDisk * upFade * physicalSunUp) * diskMask;
+                    sunRadiance = lerp(sunRadiance, physicalRadiance, physWeight);
+                }
                 return half4(sky + sunRadiance, 1.0);
             }
             ENDHLSL
