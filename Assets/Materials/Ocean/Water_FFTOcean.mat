@@ -74,7 +74,7 @@ Material:
     - _CapillaryCatsPawStrength: 0.35
     - _CapillaryDistance: 55
     - _CapillaryFoamDamp: 0.85
-    - _CapillaryNormalStrength: 0.2
+    - _CapillaryNormalStrength: 0.24
     - _CapillarySpeed: 0.45
     - _CapillaryTiling: 3.2
     - _CapillaryTroughDamp: 0.55
@@ -92,6 +92,9 @@ Material:
     - _DebugMode: 0
     - _DebugSubMode: 0
     - _DetailDistance: 360
+    - _DynamicWaveFoamStrength: 1
+    - _DynamicWaveHeightStrength: 1
+    - _DynamicWaveSlopeStrength: 1
     - _FoamAmbientTint: 0.45
     - _FoamBacklightWarmth: 0.55
     - _FoamCapThreshold: 0.46
@@ -111,7 +114,7 @@ Material:
     - _FoamWetSpecular: 0.28
     - _FogDistance: 420
     - _LightScatter: 0.14
-    - _NormalStrength: 0.88
+    - _NormalStrength: 1.28
     - _NormalVariation: 0.45
     - _PlanarCapillaryScale: 0.4
     - _PlanarReflectionBlend: 1

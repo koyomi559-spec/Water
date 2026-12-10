@@ -1,0 +1,401 @@
+#pragma kernel CS_ClearDynamicWave
+#pragma kernel CS_StepDynamicWave
+#pragma kernel CS_ResolveDynamicWave
+
+struct OceanWaveInteractorData
+{
+    float4 positionRadius;
+    float4 velocityStrength;
+    float4 foamSubmersion; // foam strength, immersion, vertical ripple scale, reserved
+};
+
+struct OceanWakeTrailHeader
+{
+    float4 boundsMinMax;
+    float4 headInfo;
+};
+
+struct OceanWakeTrailNode
+{
+    float4 posAndArc;
+    float4 dirSpeedRad;
+    float4 strengthFoam;
+};
+
+StructuredBuffer<OceanWakeTrailHeader> _KelvinTrailHeaders;
+StructuredBuffer<OceanWakeTrailNode> _KelvinTrailNodes;
+int _KelvinTrailCount;
+
+Texture2D<float2> _WaveStateIn; // height (m), vertical wave velocity (m/s)
+Texture2D<float> _WakeFoamIn;
+Texture2D<float4> _OceanCoastalFieldTex;
+SamplerState DynamicWave_linear_clamp_sampler;
+StructuredBuffer<OceanWaveInteractorData> _WaveInteractors;
+
+RWTexture2D<float2> _WaveStateOut;
+RWTexture2D<float> _WakeFoamOut;
+RWTexture2D<float4> _OceanDynamicWaveOut;
+
+int _Resolution;
+int _InteractorCount;
+int2 _WindowShiftTexels;
+float2 _WindowMinXZ;
+float4 _OceanCoastalFieldBounds;
+float4 _OceanCoastalFieldParams;
+float _CellSize;
+float _FixedDt;
+float _WaveSpeed;
+float _WaveDamping;
+float _SpongeWidth;
+float _SpongeStrength;
+float _FoamDecayRate;
+float _ObstacleDepthThreshold;
+float _MaxWaveAmplitude;
+
+bool InWindow(int2 coord)
+{
+    return all(coord >= 0) && all(coord < _Resolution);
+}
+
+bool OnOuterRing(int2 coord)
+{
+    return any(coord == 0) || any(coord == _Resolution - 1);
+}
+
+float2 WorldXZ(int2 coord)
+{
+    return _WindowMinXZ + (float2(coord) + 0.5) * _CellSize;
+}
+
+bool IsCoastalObstacle(int2 coord)
+{
+    bool obstacle = false;
+    [branch]
+    if (_OceanCoastalFieldParams.x > 0.5)
+    {
+        float2 uv = (WorldXZ(coord) - _OceanCoastalFieldBounds.xy) * _OceanCoastalFieldBounds.zw;
+        [branch]
+        if (all(uv >= 0.0) && all(uv <= 1.0))
+        {
+            float2 coast = _OceanCoastalFieldTex.SampleLevel(DynamicWave_linear_clamp_sampler, uv, 0).rg;
+            obstacle = coast.r <= _ObstacleDepthThreshold || coast.g <= 0.0;
+        }
+    }
+    return obstacle;
+}
+
+// A new cell covers the old cell at coord + shift. Newly exposed cells start at zero.
+float3 LoadHistory(int2 coord, int2 shift)
+{
+    int2 srcCoord = coord + shift;
+    float3 history = 0.0;
+    if (InWindow(srcCoord))
+        history = float3(_WaveStateIn.Load(int3(srcCoord, 0)), _WakeFoamIn.Load(int3(srcCoord, 0)));
+    return history;
+}
+
+float3 StepNeighborFull(int2 coord, float3 center)
+{
+    float3 neighbor = float3(center.x, 0.0, center.z);
+    if (InWindow(coord) && !IsCoastalObstacle(coord))
+        neighbor = LoadHistory(coord, _WindowShiftTexels);
+    return neighbor;
+}
+
+float SafeSignedValue(float value, float limit)
+{
+    return isfinite(value) && abs(value) >= 1e-5 ? clamp(value, -limit, limit) : 0.0;
+}
+
+float HalfHeightLimit()
+{
+    // Round the positive limit down to a representable half so the stored height stays within it.
+    uint halfLimit = f32tof16(_MaxWaveAmplitude);
+    float heightLimit = f16tof32(halfLimit);
+    if (heightLimit > _MaxWaveAmplitude)
+        heightLimit = f16tof32(halfLimit - 1u);
+    return heightLimit;
+}
+
+[numthreads(8, 8, 1)]
+void CS_ClearDynamicWave(uint3 id : SV_DispatchThreadID)
+{
+    if (!InWindow(int2(id.xy)))
+        return;
+    _WaveStateOut[id.xy] = 0.0;
+    _WakeFoamOut[id.xy] = 0.0;
+    _OceanDynamicWaveOut[id.xy] = 0.0;
+}
+
+[numthreads(8, 8, 1)]
+void CS_StepDynamicWave(uint3 id : SV_DispatchThreadID)
+{
+    int2 coord = int2(id.xy);
+    if (!InWindow(coord))
+        return;
+    if (OnOuterRing(coord) || IsCoastalObstacle(coord))
+    {
+        _WaveStateOut[id.xy] = 0.0;
+        _WakeFoamOut[id.xy] = 0.0;
+        return;
+    }
+
+    float3 state = LoadHistory(coord, _WindowShiftTexels);
+    float3 left = StepNeighborFull(coord + int2(-1, 0), state);
+    float3 right = StepNeighborFull(coord + int2(1, 0), state);
+    float3 down = StepNeighborFull(coord + int2(0, -1), state);
+    float3 up = StepNeighborFull(coord + int2(0, 1), state);
+    float3 downLeft = StepNeighborFull(coord + int2(-1, -1), state);
+    float3 downRight = StepNeighborFull(coord + int2(1, -1), state);
+    float3 upLeft = StepNeighborFull(coord + int2(-1, 1), state);
+    float3 upRight = StepNeighborFull(coord + int2(1, 1), state);
+    // 9-point isotropic Laplacian reduces grid-axis mach artifacts on diverging Kelvin waves.
+    float3 lap = (4.0 * (left + right + down + up) + (downLeft + downRight + upLeft + upRight) - 20.0 * state)
+        * (1.0 / 6.0);
+
+    float2 worldXZ = WorldXZ(coord);
+    float forceVel = 0.0;
+    float wakeFoamAdd = 0.0;
+    [loop]
+    for (int i = 0; i < min(_InteractorCount, 64); ++i)
+    {
+        OceanWaveInteractorData source = _WaveInteractors[i];
+        float2 rel = worldXZ - source.positionRadius.xz;
+        float radius = max(0.25, source.positionRadius.w);
+        float sigma = max(0.25, radius * 0.45);
+        float g = exp(-dot(rel, rel) / (2.0 * sigma * sigma));
+        float speedXZ = length(source.velocityStrength.xz);
+        float coupling = source.velocityStrength.w * source.foamSubmersion.y * _FixedDt;
+        float ripple = -source.velocityStrength.y * source.foamSubmersion.z;
+        forceVel += ripple * 1.8 * g * coupling;
+        float foamSource = 0.06 * abs(ripple) * g;
+        if (speedXZ > 0.05)
+        {
+            float2 fwd = source.velocityStrength.xz / speedXZ;
+            float2 rightDir = float2(-fwd.y, fwd.x);
+            float along = dot(rel, fwd);
+            float perp = dot(rel, rightDir);
+
+            float halfBeam = max(0.32, radius * 0.42);
+            float halfLen = max(0.55, radius * 0.85);
+            float speedNorm = min(speedXZ, 10.0) / 6.0;
+
+            float bowAlong = (along - 0.62 * halfLen) / (0.50 * halfLen);
+            float bowPerp = perp / (0.78 * halfBeam);
+            float bowMask = exp(-0.5 * (bowAlong * bowAlong + bowPerp * bowPerp));
+
+            // Equal-area lobes displace water locally without injecting a persistent DC trough.
+            float sternAlong = (along + 0.62 * halfLen) / (0.50 * halfLen);
+            float sternMask = exp(-0.5 * (sternAlong * sternAlong + bowPerp * bowPerp));
+            float sweHullScale = 1.0 / (1.0 + pow(speedXZ / 2.8, 2.0));
+            forceVel += (bowMask - sternMask) * (2.4 * speedNorm * sweHullScale * coupling);
+
+            float bowCollar = bowMask * smoothstep(0.0, 0.85, abs(perp) / halfBeam + 0.2) * 1.15;
+            float wakeAlong = (along + 0.85 * halfLen) / (0.80 * halfLen);
+            float wakePerp = perp / (0.42 * halfBeam);
+            float sternTrack = exp(-0.5 * (wakeAlong * wakeAlong + wakePerp * wakePerp))
+                * 0.78 * saturate(1.0 - state.z / 0.52);
+            foamSource += sweHullScale * speedNorm * (bowCollar + sternTrack);
+        }
+        wakeFoamAdd += foamSource * coupling * source.foamSubmersion.x;
+    }
+
+    // Symplectic Euler with 9-point isotropic Laplacian and mild physical viscosity.
+    float cfl = min(_WaveSpeed * _FixedDt / max(_CellSize, 1e-3), 0.55);
+    float accelFactor = (cfl * cfl) / max(_FixedDt, 1e-5);
+    const float viscosity = 0.025;
+    float vNext = (state.y + accelFactor * lap.x + viscosity * lap.y + forceVel) * exp(-_WaveDamping * _FixedDt);
+    float hNext = (state.x + vNext * _FixedDt) * exp(-0.45 * _FixedDt);
+
+    float2 uv = (float2(coord) + 0.5) / _Resolution;
+    float2 edge = min(uv, 1.0 - uv);
+    float edgeDist = min(edge.x, edge.y);
+    float edgeWeight = 1.0 - saturate(edgeDist / _SpongeWidth);
+    float sponge = exp(-_SpongeStrength * _FixedDt * edgeWeight * edgeWeight);
+
+    float heightLimit = HalfHeightLimit();
+    hNext = SafeSignedValue(hNext * sponge, heightLimit);
+    vNext = SafeSignedValue(vNext * sponge, 12.0);
+    _WaveStateOut[id.xy] = float2(hNext, vNext);
+
+    float diffusion = min(1.2 * _FixedDt, 0.10);
+    float steepness = length(float2(right.x - left.x, up.x - down.x)) / (2.0 * _CellSize);
+    float crestHeight = smoothstep(0.025, 0.11, hNext);
+    float crestSlope = smoothstep(0.06, 0.25, steepness);
+    float crestCurv = smoothstep(0.004, 0.032, max(0.0, -lap.x));
+    float breaking = crestHeight * crestSlope * (0.45 + 0.55 * crestCurv)
+        * smoothstep(-0.15, 0.3, vNext + 0.2);
+    float foam = (state.z + diffusion * lap.z) * exp(-_FoamDecayRate * _FixedDt)
+        + wakeFoamAdd + 2.4 * breaking * saturate(1.0 - state.z / 0.62) * _FixedDt;
+    foam *= sponge;
+    _WakeFoamOut[id.xy] = isfinite(foam) && foam >= 1e-5 ? saturate(foam) : 0.0;
+}
+
+// Find the nearest point on the swept path before evaluating the dispersive phase.
+void EvaluateKelvinWake(float2 worldXZ, out float kelvinHeight, out float kelvinFoam)
+{
+    kelvinHeight = 0.0;
+    kelvinFoam = 0.0;
+    [loop]
+    for (int trail = 0; trail < min(_KelvinTrailCount, 8); ++trail)
+    {
+        OceanWakeTrailHeader header = _KelvinTrailHeaders[trail];
+        if (any(worldXZ < header.boundsMinMax.xy) || any(worldXZ > header.boundsMinMax.zw))
+            continue;
+        int offset = (int)header.headInfo.x;
+        int count = (int)header.headInfo.y;
+        OceanWakeTrailNode tail = _KelvinTrailNodes[offset + count - 1];
+        float pathLength = tail.posAndArc.z;
+        if (pathLength < 1e-4)
+            continue;
+
+        OceanWakeTrailNode head = _KelvinTrailNodes[offset];
+        float nearestSq = dot(worldXZ - head.posAndArc.xy, worldXZ - head.posAndArc.xy);
+        int segment = 0;
+        float fraction = 0.0;
+        float2 a = head.posAndArc.xy;
+        [loop]
+        for (int j = 1; j < count; ++j)
+        {
+            float2 b = _KelvinTrailNodes[offset + j].posAndArc.xy;
+            float2 ab = b - a;
+            float t = saturate(dot(worldXZ - a, ab) / max(1e-8, dot(ab, ab)));
+            float2 delta = worldXZ - (a + t * ab);
+            float d2 = dot(delta, delta);
+            if (d2 < nearestSq)
+            {
+                nearestSq = d2;
+                segment = j - 1;
+                fraction = t;
+            }
+            a = b;
+        }
+
+        OceanWakeTrailNode first = _KelvinTrailNodes[offset + segment];
+        OceanWakeTrailNode second = _KelvinTrailNodes[offset + segment + 1];
+        float4 posArc = lerp(first.posAndArc, second.posAndArc, fraction);
+        float4 motion = lerp(first.dirSpeedRad, second.dirSpeedRad, fraction);
+        float4 source = lerp(first.strengthFoam, second.strengthFoam, fraction);
+        float2 dir = motion.xy * rsqrt(max(1e-6, dot(motion.xy, motion.xy)));
+        float2 rel = worldXZ - posArc.xy;
+        float s = posArc.z - dot(rel, dir);
+        float n = dot(rel, float2(-dir.y, dir.x));
+        float halfLen = max(0.55, motion.w * 0.85);
+        float halfBeam = max(0.32, motion.w * 0.42);
+        float age = posArc.w;
+        float drive = saturate(motion.z / 6.0) * saturate(source.x) * saturate(source.z);
+        drive *= smoothstep(0.0, halfLen, pathLength) * (1.0 - smoothstep(7.0, 8.0, age));
+        float tailFade = 1.0 - smoothstep(pathLength, pathLength + halfLen, s);
+        float ageFade = exp(-age * 0.22);
+
+        // An open horseshoe wraps the bow and tapers aft along both shoulders.
+        float2 hull = float2(s / halfLen, n / halfBeam);
+        float collarDistance = (length(float2(min(hull.x, 0.0), hull.y)) - 1.0) / 0.25;
+        float collar = exp(-0.5 * collarDistance * collarDistance) * (1.0 - smoothstep(0.0, 1.1, hull.x));
+        float displacement = (1.0 - smoothstep(0.0, 1.1, abs(hull.x)))
+            * (1.0 - smoothstep(0.0, 1.2, abs(hull.y)));
+
+        const float tanAlphaK = 0.35355339;
+        float sEff = max(0.0, s);
+        float u = abs(n) / max(0.35, sEff * tanAlphaK);
+        float uClamp = saturate(u);
+        // Calibrate feather spacing to the cruise probe: about six crests per 24 m at 6 m/s.
+        float k0 = 2.35 * 9.81 / max(9.0, motion.z * motion.z);
+        float thetaD = lerp(1.16, 0.61548, pow(uClamp, 0.72));
+        float sinD, cosD;
+        sincos(thetaD, sinD, cosD);
+        float kD = (k0 * 1.65) / max(cosD * cosD, 0.14);
+        float phiD = kD * (sEff * cosD + abs(n) * sinD) - 0.6;
+        float waveD = cos(phiD) + 0.24 * cos(2.0 * phiD - 0.18);
+        float cuspOffset = (u - 0.96) / 0.18;
+        float cuspBand = exp(-0.5 * cuspOffset * cuspOffset);
+        float thetaT = 0.61548 * uClamp * uClamp;
+        float sinT, cosT;
+        sincos(thetaT, sinT, cosT);
+        float kT = (k0 * 1.35) / max(cosT * cosT, 0.5);
+        float waveT = cos(kT * (sEff * cosT + abs(n) * sinT))
+            * (1.0 - smoothstep(0.55, 1.05, u));
+
+        float entry = smoothstep(0.25 * halfLen, 1.5 * halfLen, s) * tailFade;
+        float wakeFade = entry * pow(1.0 + sEff / max(4.5, halfLen * 3.0), -0.42)
+            * exp(-sEff / 34.0) * ageFade;
+        kelvinHeight += drive * ((0.21 * collar - 0.045 * displacement) * ageFade
+            + (0.24 * waveD * cuspBand + 0.11 * waveT) * wakeFade);
+
+        float bubbleWidth = halfBeam * (0.62 + 0.24 * sqrt(sEff));
+        float bubble = 0.70 * exp(-0.5 * n * n / (bubbleWidth * bubbleWidth) - sEff / 18.0) * entry * ageFade;
+        float crestFoam = smoothstep(0.30, 1.05, waveD) * cuspBand * wakeFade * 0.68;
+        kelvinFoam += drive * source.y * max(0.92 * collar * ageFade, max(bubble, crestFoam));
+    }
+
+    if (_KelvinTrailCount > 0 && _OceanCoastalFieldParams.x > 0.5)
+    {
+        float2 uv = (worldXZ - _OceanCoastalFieldBounds.xy) * _OceanCoastalFieldBounds.zw;
+        if (all(uv >= 0.0) && all(uv <= 1.0))
+        {
+            float2 coast = _OceanCoastalFieldTex.SampleLevel(DynamicWave_linear_clamp_sampler, uv, 0).rg;
+            float water = smoothstep(0.0, 0.35, coast.r) * smoothstep(0.0, 0.35, coast.g);
+            kelvinHeight *= water;
+            kelvinFoam *= water;
+        }
+    }
+}
+
+// The tile stores the exact FP16 height written to R. Negative foam marks a reflecting wall.
+float EvaluateTotalHeight(int2 coord, out float foam)
+{
+    foam = -1.0;
+    if (!InWindow(coord) || IsCoastalObstacle(coord))
+        return 0.0;
+    foam = 0.0;
+    if (OnOuterRing(coord))
+        return 0.0;
+
+    float height, wakeFoam;
+    EvaluateKelvinWake(WorldXZ(coord), height, wakeFoam);
+    float2 edge = min(float2(coord) + 0.5, _Resolution - float2(coord) - 0.5);
+    float edgeWeight = 1.0 - saturate(min(edge.x, edge.y) / (_Resolution * _SpongeWidth));
+    float sponge = exp(-_SpongeStrength * edgeWeight * edgeWeight);
+    foam = saturate(_WakeFoamIn.Load(int3(coord, 0)) + wakeFoam * sponge);
+    float total = _WaveStateIn.Load(int3(coord, 0)).x + height * sponge;
+    return f16tof32(f32tof16(SafeSignedValue(total, HalfHeightLimit())));
+}
+
+groupshared float2 resolveTile[100];
+
+float ResolveTotalNeighbor(uint index, float center)
+{
+    float2 neighbor = resolveTile[index];
+    return neighbor.y < 0.0 ? center : neighbor.x;
+}
+
+[numthreads(8, 8, 1)]
+void CS_ResolveDynamicWave(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID,
+    uint3 local : SV_GroupThreadID, uint lane : SV_GroupIndex)
+{
+    // Load an 8x8 tile plus a one-cell halo once for all four central differences.
+    for (uint batch = 0; batch < 2; ++batch)
+    {
+        uint i = lane + 64 * batch;
+        if (i >= 100)
+            break;
+        int2 coord = int2(group.xy * 8) + int2(i % 10, i / 10) - 1;
+        float foam;
+        float height = EvaluateTotalHeight(coord, foam);
+        resolveTile[i] = float2(height, foam);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (!InWindow(int2(id.xy)))
+        return;
+    uint center = (local.y + 1) * 10 + local.x + 1;
+    float2 field = resolveTile[center];
+    if (OnOuterRing(int2(id.xy)) || field.y < 0.0)
+    {
+        _OceanDynamicWaveOut[id.xy] = 0.0;
+        return;
+    }
+    float dx = ResolveTotalNeighbor(center + 1, field.x) - ResolveTotalNeighbor(center - 1, field.x);
+    float dz = ResolveTotalNeighbor(center + 10, field.x) - ResolveTotalNeighbor(center - 10, field.x);
+    float2 slope = clamp(float2(dx, dz) / (2.0 * _CellSize), -2.5, 2.5);
+    _OceanDynamicWaveOut[id.xy] = float4(field.x, slope, field.y);
+}

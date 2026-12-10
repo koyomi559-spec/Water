@@ -130,6 +130,10 @@ Shader "Water/FFT Ocean"
         _RainSplashStrength ("Rain Splash Crown Strength", Range(0, 1)) = 0.35
         _RainPlanarScale ("Rain Planar Reflection Scale", Range(0, 1.5)) = 1.0
 
+        _DynamicWaveHeightStrength ("Dynamic Wave Height Scale", Range(0, 2)) = 1.0
+        _DynamicWaveSlopeStrength ("Dynamic Wave Slope Scale", Range(0, 2)) = 1.0
+        _DynamicWaveFoamStrength ("Dynamic Wave Wake Foam", Range(0, 2)) = 1.0
+
         [KeywordEnum(None, WorldNormal, SlopeVariance, FoamMask, ScatterSplit, Specular, RefractionDepth, BandLOD)] _DebugMode ("Debug View", Float) = 0
         [HideInInspector] _DebugSubMode ("Debug Sub-Mode", Float) = 0
 
@@ -269,6 +273,7 @@ Shader "Water/FFT Ocean"
                 float _SSRStrength, _SSRMaxDistance, _SSRThickness, _SSRMaxSteps;
                 float _SSRCapillaryScale, _SSRRainScale, _SSREdgeFade, _SSRConeStretch, _SSRBackfaceBounce;
                 float _SSRMacroNormalScale, _SSRFresnelBoost;
+                float _DynamicWaveHeightStrength, _DynamicWaveSlopeStrength, _DynamicWaveFoamStrength;
             CBUFFER_END
 
             #include "FFTOceanSSR.hlsl"
@@ -339,6 +344,27 @@ Shader "Water/FFT Ocean"
                     : fallbackScale;
             }
 
+            float DynamicWaveDomainFade(float2 uv)
+            {
+                float2 edge = min(uv, 1.0 - uv);
+                return smoothstep(0.0, 0.08, min(edge.x, edge.y));
+            }
+
+            float SampleDynamicWaveHeight(float2 worldXZ)
+            {
+                UNITY_BRANCH
+                if (_OceanDynamicWaveParams.x > 0.5 && _OceanDynamicWaveParams.y > 0.001
+                    && _DynamicWaveHeightStrength > 0.001)
+                {
+                    float2 uv = (worldXZ - _OceanDynamicWaveBounds.xy) * _OceanDynamicWaveBounds.zw;
+                    float fade = DynamicWaveDomainFade(uv);
+                    if (fade > 0.0)
+                        return SAMPLE_TEXTURE2D_LOD(_OceanDynamicWaveTex, sampler_LinearClamp, uv, 0).r
+                            * (_OceanDynamicWaveParams.y * _DynamicWaveHeightStrength * fade);
+                }
+                return 0.0;
+            }
+
             // 顶点着色器：将径向网格平移至相机下方，按局部顶点间距选取 Mip 采样四层位移并推动海面顶点。
             Varyings Vert(Attributes input)
             {
@@ -380,13 +406,15 @@ Shader "Water/FFT Ocean"
                 }
 
                 float displacementScale = displacementFade * waveScale;
-                output.positionWS = rest + offset * displacementScale + coastalOffset;
+                float3 basePositionWS = rest + offset * displacementScale + coastalOffset;
+                float dynamicWaveY = SampleDynamicWaveHeight(basePositionWS.xz) * displacementFade;
+                output.positionWS = basePositionWS + float3(0.0, dynamicWaveY, 0.0);
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.viewDepth = -TransformWorldToView(output.positionWS).z;
 
                 float fftHeight012 = (d0.y * _BandWeight.x + d1.y * _BandWeight.y + d2.y * _BandWeight.z) *
                     displacementScale;
-                float waveHeight = fftHeight012 + coastalOffset.y;
+                float waveHeight = fftHeight012 + coastalOffset.y + dynamicWaveY;
                 float mean0 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement0, sampler_OceanDisplacement0,
                     BandUV(rest.xz, 0), mip.x + 2.5).y;
                 float mean1 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement1, sampler_OceanDisplacement0,
@@ -394,7 +422,8 @@ Shader "Water/FFT Ocean"
                 float mean2 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement2, sampler_OceanDisplacement0,
                     BandUV(rest.xz, 2), mip.z + 2.5).y;
                 float meanHeight = dot(float3(mean0, mean1, mean2), _BandWeight.xyz) * displacementScale;
-                float crestProminence = max(0.0, fftHeight012 - meanHeight) + max(0.0, coastalOffset.y);
+                float crestProminence = max(0.0, fftHeight012 - meanHeight) + max(0.0, coastalOffset.y)
+                    + max(0.0, dynamicWaveY);
                 float troughConcavity = max(0.0, meanHeight - fftHeight012);
 
                 // Compare the steepest sampled wave horizon with the sun's elevation.
@@ -637,19 +666,18 @@ Shader "Water/FFT Ocean"
                 return surface;
             }
 
-            float SampleDynamicWakeFoam(float2 worldXZ)
+            float4 SampleDynamicWaveField(float2 worldXZ, out float domainFade)
             {
-                float wakeFoam = 0.0;
+                domainFade = 0.0;
                 UNITY_BRANCH
-                if (_OceanDynamicWaveParams.x > 0.5 && _OceanDynamicWaveParams.w > 0.001)
+                if (_OceanDynamicWaveParams.x > 0.5)
                 {
                     float2 uv = (worldXZ - _OceanDynamicWaveBounds.xy) * _OceanDynamicWaveBounds.zw;
-                    float2 edge = min(uv, 1.0 - uv);
-                    float fade = smoothstep(0.0, 0.06, min(edge.x, edge.y));
-                    wakeFoam = SAMPLE_TEXTURE2D_LOD(_OceanDynamicWaveTex, sampler_LinearClamp, uv, 0).a
-                        * _OceanDynamicWaveParams.w * fade;
+                    domainFade = DynamicWaveDomainFade(uv);
+                    if (domainFade > 0.0)
+                        return SAMPLE_TEXTURE2D_LOD(_OceanDynamicWaveTex, sampler_LinearClamp, uv, 0);
                 }
-                return wakeFoam;
+                return 0.0;
             }
 
             // 接触带由未扰动的场景深度定位，用世界空间竖直水深决定实际宽度。
@@ -666,6 +694,7 @@ Shader "Water/FFT Ocean"
             struct OceanFoamLayers
             {
                 float churnMask;
+                float wakeWhisp;
                 float laceMask;
                 float capMask;
                 float heightField;
@@ -695,7 +724,7 @@ Shader "Water/FFT Ocean"
             }
             #endif
 
-            OceanFoamLayers EvaluateFoamLayers(float rawWaveFoam, float rawContactFoam, float2 restXZ,
+            OceanFoamLayers EvaluateFoamLayers(float rawWaveFoam, float rawContactFoam, float wakeBubbleMask, float2 restXZ,
                 float2 macroSlope, float distanceWS)
             {
                 OceanFoamLayers layers;
@@ -705,6 +734,7 @@ Shader "Water/FFT Ocean"
                 float waveCap = smoothstep(capThreshold - 0.12, min(0.98, capThreshold + 0.36), rawWaveFoam);
                 float innerContactCollar = smoothstep(0.18, 0.68, rawContactFoam);
 
+                float wakeCloud = wakeBubbleMask;
                 float churnEnvelope = smoothstep(0.08, 0.78, rawTotalFoam);
             #if defined(_OCEAN_FOAM_DETAIL)
                 float4 detail = SampleFoamDetailPattern(restXZ, macroSlope);
@@ -714,6 +744,7 @@ Shader "Water/FFT Ocean"
                 float heightTex = detail.a;
                 float detailErosionFade = _FoamDetailStrength * exp(-distanceWS / 200.0);
 
+                wakeCloud *= lerp(0.68, 1.0, microBubble * 0.7 + laceWeb * 0.3);
                 float churnCloud = smoothstep(0.18, 0.85, microBubble * 0.70 + thickCore * 0.30);
                 layers.churnMask = saturate(churnEnvelope * lerp(1.0, churnCloud, detailErosionFade * 0.85)
                     * _FoamChurnStrength);
@@ -744,6 +775,8 @@ Shader "Water/FFT Ocean"
                 layers.capMask = max(waveCap * 0.88, innerContactCollar);
                 layers.heightField = layers.capMask;
             #endif
+                layers.churnMask = max(layers.churnMask, saturate(wakeCloud * _FoamChurnStrength));
+                layers.wakeWhisp = 0.13 * wakeCloud;
                 layers.finalFoam = saturate(max(max(layers.capMask, layers.laceMask * 0.78), layers.churnMask * 0.45));
                 return layers;
             }
@@ -1162,6 +1195,7 @@ Shader "Water/FFT Ocean"
 
                 float capRelief = lerp(0.72, 1.10, saturate(foamLayers.heightField));
                 float laceRelief = lerp(0.86, 1.04, saturate(foamLayers.heightField));
+                water = lerp(water, surfaceFoamLight, foamLayers.wakeWhisp);
                 water = lerp(water, surfaceFoamLight * laceRelief + wetSheen * 0.6, foamLayers.laceMask);
                 water = lerp(water, surfaceFoamLight * capRelief + wetSheen, foamLayers.capMask);
                 float3 litSplash = _FoamColor.rgb * (capDirect * 0.75 + foamAmbient * 1.15);
@@ -1212,8 +1246,16 @@ Shader "Water/FFT Ocean"
                             + coastalWave.swashHeight / height + breakerFoam));
                 #endif
                 }
-                float rawWaveFoam = saturate(surface.foam * shoreFoamScale + breakerFoam
-                    + SampleDynamicWakeFoam(input.positionWS.xz));
+                float dynFade;
+                float4 dynWave = SampleDynamicWaveField(input.positionWS.xz, dynFade);
+                float2 dynSlope = dynWave.gb * (_OceanDynamicWaveParams.z * _DynamicWaveSlopeStrength * dynFade);
+                dynSlope *= rcp(1.0 + length(dynSlope) * 0.18);
+                surface.slope += dynSlope;
+                float wakeFoam = dynWave.a * (_OceanDynamicWaveParams.w * _DynamicWaveFoamStrength * dynFade);
+                float wakeBubbleMask = smoothstep(0.03, 0.52, wakeFoam);
+                float dynCrestSignal = smoothstep(0.04, 0.16, dynWave.r) * smoothstep(0.10, 0.42, length(dynSlope));
+                float wakeSurfaceFoam = max(wakeFoam * dynCrestSignal, smoothstep(0.58, 0.92, wakeFoam));
+                float rawWaveFoam = saturate(surface.foam * shoreFoamScale + breakerFoam + wakeSurfaceFoam);
                 float2 macroSlope = surface.slope;
                 float3 macroNormal = normalize(float3(-macroSlope.x, 1.0, -macroSlope.y));
 
@@ -1231,7 +1273,7 @@ Shader "Water/FFT Ocean"
                     ? min(sceneVerticalDepth, max(0.0, coastalWaterDepth + input.waveMetrics.x))
                     : sceneVerticalDepth;
                 float rawContactFoam = EvaluateRawContactFoam(sceneDepth, depthGap, contactDepth, rawWaveFoam, macroSlope);
-                OceanFoamLayers foamLayers = EvaluateFoamLayers(rawWaveFoam, rawContactFoam,
+                OceanFoamLayers foamLayers = EvaluateFoamLayers(rawWaveFoam, rawContactFoam, wakeBubbleMask,
                     input.restPosition, macroSlope, distanceWS);
                 float finalFoam = foamLayers.finalFoam;
 
@@ -1255,6 +1297,9 @@ Shader "Water/FFT Ocean"
                 CapillaryDetail capillary;
                 EvaluateCapillaryDetail(input.restPosition, distanceWS,
                     input.waveMetrics.x, finalFoam, surface.slopeVariance, capillary);
+                float wakeRippleDamp = 1.0 - 0.30 * wakeBubbleMask * (1.0 - dynCrestSignal);
+                capillary.slope *= wakeRippleDamp;
+                capillary.variance *= wakeRippleDamp * wakeRippleDamp;
                 OceanRainRipples rain = (OceanRainRipples)0;
                 UNITY_BRANCH
                 if (_RainRippleStrength > 0.0001)
@@ -1489,6 +1534,23 @@ Shader "Water/FFT Ocean"
                 return rawValidDepth ? half4(saturate(normalizedDepth).xxx, 1.0) : half4(0.0, 0.05, 0.12, 1.0);
             #endif
             #elif defined(_DEBUG_MODE_BANDLOD)
+                UNITY_BRANCH
+                if (_DebugSubMode >= 5.5 && _DebugSubMode < 6.5)
+                {
+                    if (_OceanDynamicWaveParams.x <= 0.5)
+                        return half4(0.0, 0.0, 0.0, 1.0);
+
+                    float2 uv = (input.positionWS.xz - _OceanDynamicWaveBounds.xy) * _OceanDynamicWaveBounds.zw;
+                    float2 edge = min(uv, 1.0 - uv);
+                    float edgeDist = min(edge.x, edge.y);
+                    float boundary = smoothstep(0.0, 0.004, edgeDist)
+                        * (1.0 - smoothstep(0.004, 0.01, edgeDist));
+                    float fadeBand = 1.0 - smoothstep(0.002, 0.008, abs(edgeDist - 0.08));
+                    float3 waves = float3(dynWave.r * 4.0, max(0.0, -dynWave.r * 4.0) + length(dynWave.gb),
+                        dynWave.a) * dynFade;
+                    return half4(saturate(waves + float3(0.0, 1.0, 1.0) * max(boundary, 0.45 * fadeBand)), 1.0);
+                }
+
                 UNITY_BRANCH
                 if (_DebugSubMode >= 3.5 && _DebugSubMode < 4.5)
                 {

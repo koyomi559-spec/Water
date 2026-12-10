@@ -114,6 +114,10 @@ namespace Water.Ocean
             Camera targetCamera = cameraOverride != null ? cameraOverride : Camera.main;
             mistFeature?.RequestDeterministicNextFrame(targetCamera);
 
+            var dynamicWaves = OceanDynamicWaveSimulator.ActiveSimulator;
+            if (dynamicWaves != null && dynamicWaves.isActiveAndEnabled && dynamicWaves.gameObject.scene == scene)
+                dynamicWaves.WarmupDeterministicForProbe(targetCamera, foamWarmupSteps, fixedStepSeconds);
+
             var sprayFeature = OceanSprayRendererFeature.ActiveInstance;
             if (sprayFeature != null && Shader.GetGlobalFloat(OceanAtmosphereVfxController.GpuSprayWeightId) > 0f)
                 sprayFeature.WarmupDeterministic(targetCamera, targetTimeSeconds, foamWarmupSteps, fixedStepSeconds);
