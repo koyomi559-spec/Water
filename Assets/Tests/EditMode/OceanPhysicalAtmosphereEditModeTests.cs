@@ -278,7 +278,7 @@ public sealed class OceanPhysicalAtmosphereEditModeTests
             for (int i = 0; i < 4; ++i)
                 Assert.That(FiniteNonNegative(values[i]), Is.True, name);
         }
-        Assert.That(controller.GetProfileSettings(controller.ActiveProfile).sunIntensity, Is.EqualTo(2.25f));
+        Assert.That(controller.GetProfileSettings(controller.ActiveProfile).sunIntensity, Is.EqualTo(2.45f));
         Shader.SetGlobalFloat(DebugMode, 3f);
         OceanAtmosphereController.ClearGlobalOverrides();
         Assert.That(Shader.GetGlobalFloat(Weight), Is.Zero);

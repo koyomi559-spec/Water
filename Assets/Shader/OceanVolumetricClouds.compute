@@ -123,7 +123,7 @@ float Remap01(float value, float oldMin, float oldMax)
     return saturate((value - oldMin) / max(1e-4, oldMax - oldMin));
 }
 
-float CloudDensity(float3 planetPosition, bool erode)
+float CloudDensity(float3 planetPosition, bool erode, float distanceKm)
 {
     float altitude = length(planetPosition) - kPlanetRadiusKm;
     float h = (altitude - CloudBottomKm()) / CloudThicknessKm();
@@ -132,7 +132,8 @@ float CloudDensity(float3 planetPosition, bool erode)
 
     float2 weatherUV = (planetPosition.xz - _OceanVolCloudWindOffset.xy * 0.001) * 0.032;
     float3 weather = _WeatherMap.SampleLevel(sampler_LinearRepeat, weatherUV, 0).rgb;
-    float coverage = saturate(_OceanCloudParams0.y * lerp(0.45, 1.65, weather.r));
+    float minWeatherScale = lerp(0.42, 0.82, smoothstep(0.55, 0.85, _OceanCloudParams0.y));
+    float coverage = saturate(_OceanCloudParams0.y * lerp(minWeatherScale, 1.65, weather.r));
     float type = saturate(_OceanVolCloudLayerParams.z + (weather.g - 0.5) * 0.46);
     float cloudTop = lerp(0.43, 0.99, type) * lerp(0.76, 1.03, weather.b);
     float flatBase = smoothstep(0.0, lerp(0.11, 0.055, type), h);
@@ -156,7 +157,9 @@ float CloudDensity(float3 planetPosition, bool erode)
         float detailFbm = dot(detail, float3(0.625, 0.25, 0.125));
         float detailModifier = lerp(detailFbm, 1.0 - detailFbm, saturate(h * 4.5));
         float erosion = detailModifier * saturate(_OceanVolCloudLayerParams.w) * 0.42;
-        density = Remap01(density, erosion, 1.0);
+        float erosionDistFade = 1.0 - smoothstep(14.0, 30.0, distanceKm);
+        float eroded = Remap01(density, erosion * erosionDistFade, 1.0);
+        density = eroded * smoothstep(0.0, 0.14, eroded);
         density = saturate(density * lerp(0.85, 1.25, saturate(h * 1.8)));
     }
     return density * max(0.0, _OceanCloudParams0.z);
@@ -228,7 +231,7 @@ float ConeOpticalDepth(float3 p)
         float t = (i + 0.5) * stepSize;
         float angle = i * 2.39996323;
         float3 offset = (cos(angle) * right + sin(angle) * up) * (0.075 * t);
-        opticalDepth += CloudDensity(p + t * _CloudSunDirection + offset, false) * stepSize;
+        opticalDepth += CloudDensity(p + t * _CloudSunDirection + offset, false, t) * stepSize;
     }
     return opticalDepth * 1.65 * _OceanVolumetricCloudWeight;
 }
@@ -244,7 +247,7 @@ float CirrusOpticalDepth(float2 positionXZ, float upCosine)
         pattern = _CirrusMap.SampleLevel(sampler_LinearRepeat, uv, 0).r;
     return smoothstep(1.0 - saturate(_OceanVolCloudCirrusParams.x) * 1.25, 0.94, pattern)
         * _OceanVolCloudCirrusParams.y * 0.45 * _OceanVolumetricCloudWeight
-        * min(3.5, rcp(max(0.14, upCosine)));
+        * min(2.2, rcp(max(0.22, upCosine))) * smoothstep(0.025, 0.16, upCosine);
 }
 
 float4 TraceClouds(float3 origin, float3 ray, int maxSteps, float jitter, bool fullLighting, out float2 metadata)
@@ -262,38 +265,51 @@ float4 TraceClouds(float3 origin, float3 ray, int maxSteps, float jitter, bool f
     float2 interval;
     if (CloudInterval(origin, ray, ground, interval))
     {
-        interval.y = min(interval.y, interval.x + 42.0);
+        interval.y = min(interval.y, interval.x + 28.0);
         float span = max(1e-4, interval.y - interval.x);
         float baseStep = span / maxSteps;
-        float anisotropy = lerp(0.60, 0.82, saturate(_OceanVolCloudLayerParams.z));
+        float anisotropy = lerp(0.56, 0.72, saturate(_OceanVolCloudLayerParams.z));
         float phase0 = DualPhase(cosine, anisotropy, 1.0);
         float phase1 = DualPhase(cosine, anisotropy, 0.50);
         float phase2 = DualPhase(cosine, anisotropy, 0.25);
         float scatterGain = max(0.55, saturate(_OceanVolCloudLightParams.y));
-        float t = interval.x + baseStep * 0.65 * jitter;
+        float t = interval.x + baseStep * jitter;
+        float prevDs = 0.0;
+        bool skipped = false;
         bool inCloud = false;
         [loop]
         for (int i = 0; i < maxSteps && t < interval.y - 1e-5 && transmittance > 0.005; ++i)
         {
-            float distScale = lerp(0.65, 1.55, saturate((t - interval.x) / max(1.0, span)));
+            float distScale = lerp(0.75, 1.35, saturate((t - interval.x) / max(1.0, span)));
             float ds = min(baseStep * distScale, interval.y - t);
             float sampleDistance = t;
             float3 p = origin + ray * sampleDistance;
-            float density = CloudDensity(p, true);
+            float density = CloudDensity(p, true, sampleDistance);
             ++steps;
             if (density < 0.001)
             {
+                skipped = false;
                 if (!inCloud)
                 {
-                    float ahead = min(2.0 * ds, interval.y - t);
-                    if (ahead > ds && CloudDensity(origin + ray * (t + ahead), false) < 0.001)
+                    float ahead = min(1.6 * ds, interval.y - t);
+                    if (ahead > ds && CloudDensity(origin + ray * (t + ahead), false, t + ahead) < 0.001)
+                    {
                         ds = ahead;
+                        prevDs = ahead;
+                        skipped = true;
+                    }
                 }
                 inCloud = false;
                 t += ds;
                 continue;
             }
             inCloud = true;
+            if (skipped)
+            {
+                t = max(interval.x, t - 0.5 * prevDs);
+                skipped = false;
+                continue;
+            }
 
             float height = saturate((length(p) - kPlanetRadiusKm - CloudBottomKm()) / CloudThicknessKm());
             float sigma = density * 1.85 * _OceanVolumetricCloudWeight;
@@ -314,8 +330,9 @@ float4 TraceClouds(float3 origin, float3 ray, int maxSteps, float jitter, bool f
             float3 bottomAmbient = lerp(seaBounce, horizon * 0.55, 0.50);
             float3 topAmbient = lerp(zenith, horizon, 0.32) * 1.15;
             float3 ambient = lerp(bottomAmbient, topAmbient, 0.25 + 0.75 * height) * lerp(0.58, 1.0, height);
-            float3 light = ambient + sun * (11.5 * scattering * powder);
             float segmentT = exp(-sigma * ds);
+            float forwardSoft = lerp(0.55, 1.0, smoothstep(0.0, 0.25, 1.0 - transmittance * segmentT));
+            float3 light = ambient + sun * (10.5 * scattering * powder * forwardSoft);
             // The source is sigma * light, so the analytic integral reduces to light * (1 - segmentT).
             float contribution = transmittance * (1.0 - segmentT);
             radiance += contribution * light;
@@ -346,12 +363,21 @@ float4 TraceClouds(float3 origin, float3 ray, int maxSteps, float jitter, bool f
 
     // Kilometres keep the average distance representable in RGHalf at the horizon.
     float meanDistance = distanceWeight > 1e-5 ? distanceSum / distanceWeight : kNoCloudDistanceKm;
-    float haze = 1.0 - exp(-meanDistance * 0.015);
+    float horizonFade = smoothstep(0.005, 0.09, ray.y);
+    float haze = saturate(1.0 - exp(-meanDistance * 0.024) * lerp(0.35, 1.0, horizonFade));
     radiance = lerp(radiance, horizon * (1.0 - transmittance), haze);
+    float horizonOpacity = smoothstep(0.002, 0.035, ray.y);
+    radiance *= horizonOpacity;
+    transmittance = lerp(1.0, transmittance, horizonOpacity);
     float peak = max(radiance.r, max(radiance.g, radiance.b));
     if (peak > 1.05)
         radiance *= (1.05 + 0.35 * (1.0 - exp(-(peak - 1.05) / 0.35))) / peak;
     metadata = float2(meanDistance, (float)steps / maxSteps);
+    if (!all(isfinite(radiance)) || !isfinite(transmittance) || !all(isfinite(metadata)))
+    {
+        metadata = float2(kNoCloudDistanceKm, 0.0);
+        return kClearCloud;
+    }
     return float4(max(0.0, radiance), saturate(transmittance));
 }
 
@@ -381,7 +407,7 @@ void CS_CloudShadow(uint3 id : SV_DispatchThreadID)
         for (uint i = 0u; i < 8u; ++i)
         {
             float3 p = origin + _CloudSunDirection * (interval.x + (i + 0.5) * ds);
-            float density = CloudDensity(p, false);
+            float density = CloudDensity(p, false, 0.0);
             if (firstHeight < 0.0 && density > 0.01)
                 firstHeight = length(p) - kPlanetRadiusKm;
             tau += density * ds;
@@ -448,10 +474,10 @@ void CS_RaymarchClouds(uint3 id : SV_DispatchThreadID)
     float3 ray = ViewRay((float2(id.xy) + 0.5) * _CloudBufferSize.zw);
     float3 position = _CloudCameraPosition * 0.001;
     position.y = max(position.y, 0.001);
-    float ign = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))));
-    float jitter = dense ? ign : frac(ign + (float)((uint)_CloudFrameIndex >> 4u) * 0.61803399);
+    float baseJitter = frac(0.5 + 0.7548776662 * float(id.x) + 0.5698402910 * float(id.y));
+    float jitter = dense ? baseJitter : frac(baseJitter + float((uint)_CloudFrameIndex >> 4u) * 0.61803399);
     float2 metadata;
-    int steps = (int)lerp(64.0, 84.0, 1.0 - saturate(abs(ray.y) * 1.5));
+    int steps = (int)lerp(64.0, 112.0, pow(1.0 - saturate(abs(ray.y) * 2.2), 1.5));
     _CloudRaymarchOut[id.xy] = TraceClouds(PlanetPosition(position), ray, steps, jitter, true, metadata);
     _CloudDepthStepsOut[id.xy] = metadata;
 }
@@ -516,6 +542,13 @@ float4 SampleCoarseLattice(int2 pixel, int2 offset, int2 last, out float2 fallba
     return lerp(lerp(c00, c10, f.x), lerp(c01, c11, f.x), f.y);
 }
 
+void StoreCloudHistory(uint2 pixel, float4 current, float2 metadata)
+{
+    bool valid = all(isfinite(current)) && all(isfinite(metadata));
+    _CloudHistoryOut[pixel] = valid ? current : kClearCloud;
+    _CloudHistoryDepthOut[pixel] = valid ? metadata : float2(kNoCloudDistanceKm, 0.0);
+}
+
 [numthreads(8, 8, 1)]
 void CS_ReprojectClouds(uint3 id : SV_DispatchThreadID)
 {
@@ -526,8 +559,7 @@ void CS_ReprojectClouds(uint3 id : SV_DispatchThreadID)
     float4 current = _CloudRaymarch.Load(int3(pixel, 0));
     if (_CloudDeterministic > 0.5 || _CloudHistoryValid < 0.5)
     {
-        _CloudHistoryOut[id.xy] = current;
-        _CloudHistoryDepthOut[id.xy] = metadata;
+        StoreCloudHistory(id.xy, current, metadata);
         return;
     }
 
@@ -569,8 +601,7 @@ void CS_ReprojectClouds(uint3 id : SV_DispatchThreadID)
         {
             current = SampleCoarseLattice(pixel, offset, last, metadata);
         }
-        _CloudHistoryOut[id.xy] = current;
-        _CloudHistoryDepthOut[id.xy] = metadata;
+        StoreCloudHistory(id.xy, current, metadata);
         return;
     }
 
@@ -615,8 +646,7 @@ void CS_ReprojectClouds(uint3 id : SV_DispatchThreadID)
         current = lerp(current, history, historyWeight);
         metadata = lerp(metadata, historyMeta, historyWeight);
     }
-    _CloudHistoryOut[id.xy] = current;
-    _CloudHistoryDepthOut[id.xy] = metadata;
+    StoreCloudHistory(id.xy, current, metadata);
 }
 
 float3 DecodeOceanOctahedral(float2 uv)

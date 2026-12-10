@@ -76,14 +76,14 @@ Shader "Water/Ocean Spray GPU"
                         / max(_ProjectionParams.y, viewDepth);
                     float speedSq = dot(projectedVelocity, projectedVelocity);
                     up = speedSq > 1e-6 ? projectedVelocity * rsqrt(max(speedSq, 1e-6)) : float2(0.0, 1.0);
-                    width = max(width, viewHeight * 1.6 / max(1.0, min(_ScreenParams.y, _ScaledScreenParams.y)));
-                    height = max(width * 1.6, sqrt(speedSq) * 0.027);
+                    width = max(width * 0.75, viewHeight * 1.0 / max(1.0, min(_ScreenParams.y, _ScaledScreenParams.y)));
+                    height = min(width * 3.2, max(width * 1.3, sqrt(speedSq) * 0.010));
                 }
                 else
                 {
                     sincos(particle.sizeRotType.y, up.x, up.y);
                     float verticalExtent = abs(up.x) + abs(up.y);
-                    width = min(width * lerp(0.65, 1.85, age), 0.28 * viewHeight / verticalExtent);
+                    width = min(width * lerp(0.50, 1.25, age), 0.22 * viewHeight / verticalExtent);
                     height = width;
                 }
 
@@ -147,7 +147,8 @@ Shader "Water/Ocean Spray GPU"
                     {
                         float4 plume = SampleFlipbook(age, input.uv, lod);
                         float droplets = smoothstep(lerp(0.25, 0.75, age), 0.95, plume.a);
-                        density = saturate(plume.r * lerp(0.50, 0.95, plume.a) + 0.32 * droplets);
+                        float radialSoft = 1.0 - smoothstep(0.18, 0.92, radiusSq);
+                        density = saturate((plume.r * lerp(0.40, 0.80, plume.a) + 0.22 * droplets) * radialSoft);
                         tangentNormal = lerp(quad, plume.gb * 2.0 - 1.0, 0.65);
                     }
                     else
@@ -169,7 +170,7 @@ Shader "Water/Ocean Spray GPU"
                     ? saturate((LinearEyeDepth(rawDepth, _ZBufferParams) - input.viewDepth) / 0.75) : 1.0;
                 float birthFade = layer >= 0.5 ? smoothstep(0.0, 0.22, age) : smoothstep(0.0, 0.08, age);
                 float lifeFade = birthFade * (1.0 - smoothstep(0.68, 1.0, age));
-                float layerAlphaBoost = layer < 0.5 ? 1.45 : 1.0;
+                float layerAlphaBoost = layer < 0.5 ? 0.35 : 0.72;
                 half alpha = (half)saturate(density * waveFade * nearFade * depthFade * lifeFade
                     * _OceanGpuSprayWeight * _OceanSprayAppearance.w * _OceanSprayTint.a * layerAlphaBoost);
 
@@ -188,17 +189,20 @@ Shader "Water/Ocean Spray GPU"
                 float3 viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
                 Light sun = GetMainLight();
                 half3 direct = sun.color * SampleOceanCloudShadowTransmittance(input.positionWS, sun.direction);
+                half directLum = Luminance(direct);
+                half3 sprayDirect = lerp(direct, directLum.xxx, 0.45h);
                 float mu = clamp(dot(-sun.direction, viewDirWS), -1.0, 1.0);
-                float phase = (4.0 * PI) * (0.75 * HenyeyGreenstein(mu, 0.68) + 0.25 * HenyeyGreenstein(mu, -0.15));
-                half3 backlit = direct * (half)(phase * _OceanSprayAppearance.z);
+                float phase = min(2.4, (4.0 * PI) * (0.65 * HenyeyGreenstein(mu, 0.52) + 0.35 * HenyeyGreenstein(mu, -0.15)));
+                half3 backlit = sprayDirect * (half)(phase * _OceanSprayAppearance.z);
                 if (_SprayDebugMode >= 2.5)
                     return half4(backlit * alpha, alpha);
 
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(half3(0.42, 0.60, 0.72),
                     half3(0.15, 0.34, 0.54), 220.0);
-                half3 ambient = max(0.0h, SampleSH(normalWS)) * (atmosphere.ambientScale * 1.25h);
+                half3 ambient = max(0.0h, SampleSH(normalWS)) * (atmosphere.ambientScale * 0.85h);
                 half wrapDiffuse = (half)saturate((dot(normalWS, sun.direction) + 0.25) / 1.25) * 0.75h;
-                half3 incident = ambient + direct * wrapDiffuse + backlit;
+                half3 incident = ambient + sprayDirect * wrapDiffuse + backlit;
+                incident *= (half)rcp(1.0 + Luminance(incident) * 0.35);
                 half3 litColor = (half3)_OceanSprayTint.rgb * incident;
                 if (any(incident > 0.0h))
                     litColor = EvaluateAtmosphereFogWithSun(litColor, distance(GetCameraPositionWS(), input.positionWS),

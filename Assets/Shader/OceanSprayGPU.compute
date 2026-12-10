@@ -163,13 +163,15 @@ void CS_UpdateSpray(uint3 id : SV_DispatchThreadID)
     float3 pos = particle.posAndAge.xyz;
     float2 fromCamera = pos.xz - _SprayCamera.xy;
     bool droplet = particle.sizeRotType.w < 0.5;
+    SprayCoast posCoast = SampleCoast(pos.xz);
     bool expired = particle.posAndAge.w >= particle.velAndLife.w
         || dot(fromCamera, fromCamera) > _SprayCamera.z * _SprayCamera.z
-        || (droplet ? _OceanSprayLayerScales.x : _OceanSprayLayerScales.y) <= 0.0;
+        || (droplet ? _OceanSprayLayerScales.x : _OceanSprayLayerScales.y) <= 0.0
+        || (posCoast.mask > 0.0 && (posCoast.field.r <= 0.04 || posCoast.field.g <= 0.04));
     if (!expired)
     {
         // Invert the horizontal displacement once to estimate the FFT rest coordinate at the particle.
-        float4 wave = SampleWave(pos.xz, SampleCoast(pos.xz));
+        float4 wave = SampleWave(pos.xz, posCoast);
         float2 restXZ = pos.xz - wave.xz;
         float waveY = _SprayCamera.w + SampleWave(restXZ, SampleCoast(restXZ)).y;
         particle.surfaceInfo.x = waveY;
@@ -211,23 +213,24 @@ void CS_EmitSpray(uint3 id : SV_DispatchThreadID)
     uint seed = Hash(asuint(cell.x) ^ Hash(asuint(cell.y)) ^ Hash(_SprayStep) ^ _SpraySeed);
     SprayCoast coast = SampleCoast(positionXZ);
     float4 wave = SampleWave(positionXZ, coast);
-    float crestFoam = smoothstep(_OceanSprayEmission.z, 0.55, saturate(wave.a))
-        * smoothstep(0.05, 0.45, wave.y);
+    float wet = smoothstep(0.05, 0.30, coast.field.r) * smoothstep(0.05, 0.30, coast.field.g);
+    float waterMask = coast.mask > 0.0 ? wet : 1.0;
+    float crestFoam = smoothstep(_OceanSprayEmission.z, max(_OceanSprayEmission.z + 0.18, 0.68), saturate(wave.a))
+        * smoothstep(0.55, 1.35, wave.y) * waterMask;
     float2 outward = -coast.field.ba;
     float normalLengthSq = dot(outward, outward);
     float shoreBreak = 0.0;
     if (normalLengthSq > 1e-6)
     {
         outward *= rsqrt(normalLengthSq);
-        float wet = smoothstep(-0.35, 0.2, min(coast.field.r, coast.field.g));
-        float shoal = 1.0 - smoothstep(0.3, 3.8, coast.field.r);
-        float reach = 1.0 - smoothstep(0.5, 6.5, abs(coast.field.g));
+        float shoal = 1.0 - smoothstep(0.25, 2.2, coast.field.r);
+        float reach = 1.0 - smoothstep(0.35, 3.2, abs(coast.field.g));
         shoreBreak = coast.mask * wet * shoal * reach * saturate(_OceanCoastalFieldParams.z);
     }
 
     float2 wind = WindXZ();
     float windRate = 1.0 + 0.05 * min(25.0, length(wind));
-    float wakeFoam = WakeFoam(positionXZ);
+    float wakeFoam = WakeFoam(positionXZ) * waterMask;
     float crestRate = max(crestFoam, wakeFoam) * _OceanSprayEmission.x * windRate;
     float shoreRate = shoreBreak * _OceanSprayEmission.y;
     float rate = crestRate + shoreRate;
@@ -262,12 +265,12 @@ void CS_EmitSpray(uint3 id : SV_DispatchThreadID)
     }
 
     float waveY = _SprayCamera.w + wave.y;
-    float life = droplet ? lerp(0.45, 1.15, jitter) : lerp(0.7, 1.55, jitter);
+    float life = droplet ? lerp(0.30, 0.72, jitter) : lerp(0.45, 0.95, jitter);
     float size = droplet ? lerp(0.016, 0.043, jitter) : _OceanSprayAppearance.x * lerp(0.65, 1.35, jitter);
     float heat = saturate(max(max(crestFoam, wakeFoam), shoreBreak));
     SprayParticle particle;
     particle.posAndAge = float4(positionXZ.x + wave.x, waveY + (droplet ? 0.10 : 0.18), positionXZ.y + wave.z, 0.0);
-    particle.velAndLife = float4(launchXZ.x, speed * (shore ? 0.95 : 0.66), launchXZ.y, life);
+    particle.velAndLife = float4(launchXZ.x, speed * (shore ? 0.62 : 0.48), launchXZ.y, life);
     particle.sizeRotType = float4(size, angle, (jitter - 0.5) * 2.5, droplet ? 0.0 : 1.0);
     particle.meta = float4((float)(seed >> 8), heat, droplet ? 0.65 : 2.8, 1.0);
     particle.surfaceInfo = float4(waveY, 0.0, 0.0, 0.0);

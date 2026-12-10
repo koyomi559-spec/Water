@@ -162,17 +162,17 @@ namespace Water.Ocean
                 case BuiltInOceanProfile.GoldenCinematic:
                     settings = new AtmosphereProfileSettings
                     {
-                        sunPitchDegrees = 6.5f, sunYawDegrees = 164f,
-                        sunColor = new Color(1f, 0.78f, 0.52f), sunIntensity = 2.25f,
+                        sunPitchDegrees = 7.5f, sunYawDegrees = 164f,
+                        sunColor = new Color(1f, 0.78f, 0.52f), sunIntensity = 2.45f,
                         horizonColor = new Color(0.88f, 0.62f, 0.42f),
                         zenithColor = new Color(0.055f, 0.145f, 0.34f),
-                        fogColor = new Color(0.88f, 0.62f, 0.42f), fogDistance = 420f, ambientScale = 0.72f,
+                        fogColor = new Color(0.88f, 0.62f, 0.42f), fogDistance = 420f, ambientScale = 0.82f,
                         ambientSkyColor = new Color(0.36f, 0.49f, 0.74f),
                         ambientEquatorColor = new Color(0.44f, 0.34f, 0.30f),
                         ambientGroundColor = new Color(0.16f, 0.18f, 0.26f),
-                        cloudWeight = 1f, cloudCoverage = 0.44f, cloudDensity = 1.65f, cloudAltitude = 1100f,
+                        cloudWeight = 1f, cloudCoverage = 0.36f, cloudDensity = 1.18f, cloudAltitude = 1100f,
                         cloudScale = 0.00085f, cloudSoftness = 0.17f,
-                        cloudShadowStrength = 0.62f, cloudSilverLining = 2.25f,
+                        cloudShadowStrength = 0.44f, cloudSilverLining = 2.25f,
                         cloudDetailWarp = 0.62f, cloudHorizonFade = 0.74f,
                         cloudLightColor = new Color(1f, 0.95f, 0.88f), cloudMultiScatter = 0.24f,
                         cloudShadowColor = new Color(0.32f, 0.43f, 0.80f), cloudPhaseG = 0.71f,
@@ -190,10 +190,10 @@ namespace Water.Ocean
                         useGlobalOceanWind = true,
                         cloudWindShear = 12f,
                         physicalAtmosphereWeight = 1f,
-                        rayleighScale = 1.30f, mieScatteringScale = 1.55f, mieAnisotropy = 0.86f, ozoneScale = 1.15f,
-                        atmosphereExposure = 5.4f, seaSaltFogDensity = 0.0018f, seaSaltFogHeightFalloff = 0.036f,
-                        sunDiskIntensity = 24f, skyTint = new Color(1.06f, 0.94f, 0.98f),
-                        sunArtisticTint = new Color(1.35f, 1.35f, 1.25f), nightSkyColor = new Color(0.008f, 0.014f, 0.030f)
+                        rayleighScale = 1.12f, mieScatteringScale = 1.15f, mieAnisotropy = 0.86f, ozoneScale = 0.85f,
+                        atmosphereExposure = 5.8f, seaSaltFogDensity = 0.0018f, seaSaltFogHeightFalloff = 0.036f,
+                        sunDiskIntensity = 24f, skyTint = new Color(0.96f, 0.96f, 1.06f),
+                        sunArtisticTint = new Color(1.20f, 1.48f, 1.72f), nightSkyColor = new Color(0.008f, 0.014f, 0.030f)
                     };
                     break;
                 case BuiltInOceanProfile.CrystalShallows:
@@ -244,7 +244,7 @@ namespace Water.Ocean
                         ambientSkyColor = new Color(0.25f, 0.31f, 0.37f),
                         ambientEquatorColor = new Color(0.20f, 0.25f, 0.28f),
                         ambientGroundColor = new Color(0.10f, 0.13f, 0.16f),
-                        cloudWeight = 1f, cloudCoverage = 0.72f, cloudDensity = 2.15f, cloudAltitude = 800f,
+                        cloudWeight = 1f, cloudCoverage = 0.78f, cloudDensity = 1.75f, cloudAltitude = 800f,
                         cloudScale = 0.00072f, cloudSoftness = 0.14f,
                         cloudShadowStrength = 0.80f, cloudSilverLining = 0.76f,
                         cloudDetailWarp = 0.72f, cloudHorizonFade = 0.65f,

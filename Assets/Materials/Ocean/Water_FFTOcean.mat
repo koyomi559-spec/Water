@@ -69,7 +69,7 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _AmbientScatter: 0.32
+    - _AmbientScatter: 0.4
     - _CapillaryCatsPawScale: 24
     - _CapillaryCatsPawStrength: 0.35
     - _CapillaryDistance: 55
@@ -84,10 +84,10 @@ Material:
     - _CausticsScale: 0.65
     - _CausticsSpeed: 0.42
     - _CausticsStrength: 0.9
-    - _ContactFoam: 0.62
-    - _ContactWidth: 0.9
+    - _ContactFoam: 0.82
+    - _ContactWidth: 1.15
     - _CrestAbsorptionShift: 1.15
-    - _CrestScatter: 0.6
+    - _CrestScatter: 1.15
     - _CrestScatterPower: 3.8
     - _DebugMode: 0
     - _DebugSubMode: 0
@@ -149,7 +149,7 @@ Material:
     - _ShallowScatterDepth: 2.6
     - _SkyProbeBlend: 0.32
     - _SparkleRoughness: 0.028
-    - _SparkleStrength: 0.52
+    - _SparkleStrength: 0.68
     - _SpecularAAThreshold: 0.18
     - _SpecularAAVariance: 0.35
     - _SpecularAnisotropy: 0.22
@@ -157,9 +157,9 @@ Material:
     - _SpecularMultiScatter: 0.35
     - _SunAtmosphereGlow: 1
     - _SunDiskAngularRadius: 0.012
-    - _SunSpecular: 0.88
+    - _SunSpecular: 1.05
     - _TroughAODepth: 2.6
-    - _TroughAOStrength: 0.42
+    - _TroughAOStrength: 0.28
     - _UseCloudShadow: 1
     - _UseFoamDetail: 1
     - _UsePlanarReflection: 0
@@ -167,7 +167,7 @@ Material:
     - _VarianceRoughnessStrength: 0.65
     - _ViewScatter: 0.62
     - _WaveSelfShadowSoftness: 0.18
-    - _WaveSelfShadowStrength: 0.65
+    - _WaveSelfShadowStrength: 0.45
     m_Colors:
     - _BandTexelOffset: {r: 0, g: 0, b: 0, a: 0}
     - _BandTiling: {r: 0, g: 0, b: 0, a: 0}

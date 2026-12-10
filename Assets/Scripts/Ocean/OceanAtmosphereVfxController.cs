@@ -79,21 +79,21 @@ namespace Water.Ocean
         {
             BuiltInOceanProfile.CrystalShallows => new GpuSprayProfileSettings
             {
-                crestEmitRate = 0.35f, shoreEmitRate = 2.0f, crestThreshold = 0.05f, dropletRatio = 0.55f,
-                plumeSize = 0.85f, dropletSpeed = 4.2f, backlitScatter = 0.45f, sprayAlpha = 0.24f,
-                sprayTint = new Color(0.88f, 0.93f, 0.97f)
+                crestEmitRate = 0.08f, shoreEmitRate = 0.45f, crestThreshold = 0.22f, dropletRatio = 0.20f,
+                plumeSize = 0.48f, dropletSpeed = 3.0f, backlitScatter = 0.22f, sprayAlpha = 0.10f,
+                sprayTint = new Color(0.86f, 0.91f, 0.95f)
             },
             BuiltInOceanProfile.NordicStorm => new GpuSprayProfileSettings
             {
-                crestEmitRate = 4.50f, shoreEmitRate = 12.0f, crestThreshold = 0.09f, dropletRatio = 0.75f,
-                plumeSize = 1.85f, dropletSpeed = 9.8f, backlitScatter = 1.30f, sprayAlpha = 0.54f,
-                sprayTint = new Color(1.0f, 1.0f, 1.0f)
+                crestEmitRate = 0.95f, shoreEmitRate = 2.60f, crestThreshold = 0.32f, dropletRatio = 0.34f,
+                plumeSize = 0.92f, dropletSpeed = 6.2f, backlitScatter = 0.55f, sprayAlpha = 0.24f,
+                sprayTint = new Color(0.96f, 0.98f, 1.00f)
             },
             _ => new GpuSprayProfileSettings
             {
-                crestEmitRate = 1.50f, shoreEmitRate = 5.5f, crestThreshold = 0.07f, dropletRatio = 0.65f,
-                plumeSize = 1.35f, dropletSpeed = 6.6f, backlitScatter = 0.95f, sprayAlpha = 0.40f,
-                sprayTint = new Color(0.96f, 0.97f, 0.99f)
+                crestEmitRate = 0.32f, shoreEmitRate = 1.10f, crestThreshold = 0.28f, dropletRatio = 0.26f,
+                plumeSize = 0.68f, dropletSpeed = 4.4f, backlitScatter = 0.38f, sprayAlpha = 0.16f,
+                sprayTint = new Color(0.91f, 0.94f, 0.97f)
             }
         };
 

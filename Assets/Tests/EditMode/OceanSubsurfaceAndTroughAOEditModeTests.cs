@@ -70,7 +70,7 @@ public sealed class OceanSubsurfaceAndTroughAOEditModeTests
         string litWater = FindFunction(source, "EvaluateLitWater");
         Match crest = Regex.Match(scatter, @"\bcrestSSS\s*=\s*([^;]+);");
         Assert.That(crest.Success, Is.True);
-        Assert.That(crest.Groups[1].Value, Does.Contain("incidentTransmission * sunUp * directSunVis"));
+        Assert.That(crest.Groups[1].Value, Does.Contain("incidentTransmission * sunUp * lerp(0.28, 1.0, directSunVis)"));
         Assert.That(crest.Groups[1].Value, Does.Not.Contain("_ScatterShadowFloor"));
         Assert.That(litWater, Does.Contain("directSunVis = directVisibility * waveSunShadow"));
         Assert.That(litWater, Does.Contain("deepBody = deepBodyDirect + ambientBody * troughSkyAO"));

@@ -684,11 +684,11 @@ Shader "Water/FFT Ocean"
             float EvaluateRawContactFoam(float sceneDepth, float depthGap, float contactDepth,
                 float rawWaveFoam, float2 macroSlope)
             {
-                float validSceneContact = step(0.002, depthGap)
+                float validSceneContact = smoothstep(0.0, 0.035, depthGap)
                     * (1.0 - step(0.999 * _ProjectionParams.z, sceneDepth));
-                float depthFalloff = pow(1.0 - saturate(contactDepth / max(0.05, _ContactWidth)), 2.0);
+                float depthFalloff = pow(1.0 - saturate(contactDepth / max(0.05, _ContactWidth)), 1.65);
                 float crestWeight = saturate(rawWaveFoam * 1.5 + length(macroSlope));
-                return validSceneContact * depthFalloff * _ContactFoam * lerp(0.55, 1.0, crestWeight);
+                return validSceneContact * depthFalloff * _ContactFoam * lerp(0.72, 1.0, crestWeight);
             }
 
             struct OceanFoamLayers
@@ -744,7 +744,7 @@ Shader "Water/FFT Ocean"
                 float heightTex = detail.a;
                 float detailErosionFade = _FoamDetailStrength * exp(-distanceWS / 200.0);
 
-                wakeCloud *= lerp(0.68, 1.0, microBubble * 0.7 + laceWeb * 0.3);
+                wakeCloud *= lerp(0.34, 1.0, smoothstep(0.15, 0.85, microBubble * 0.60 + laceWeb * 0.40));
                 float churnCloud = smoothstep(0.18, 0.85, microBubble * 0.70 + thickCore * 0.30);
                 layers.churnMask = saturate(churnEnvelope * lerp(1.0, churnCloud, detailErosionFade * 0.85)
                     * _FoamChurnStrength);
@@ -762,8 +762,8 @@ Shader "Water/FFT Ocean"
                 float coreThreshold = lerp(0.86, 0.16, rawCap);
                 float capErosion = smoothstep(coreThreshold - laceSoft, coreThreshold + laceSoft, thickCore)
                     * smoothstep(0.04, 0.25, rawCap);
-                float tightWaterline = smoothstep(0.72, 0.98, rawContactFoam)
-                    * smoothstep(0.18, 0.65, thickCore * 0.65 + laceWeb * 0.35);
+                float tightWaterline = smoothstep(0.42, 0.80, rawContactFoam)
+                    * smoothstep(0.12, 0.58, thickCore * 0.65 + laceWeb * 0.35);
                 layers.capMask = saturate(max(lerp(rawCap * 0.88, capErosion, detailErosionFade), tightWaterline));
 
                 float foamHeightPresence = saturate(0.45 * smoothstep(0.05, 0.65, layers.laceMask)
@@ -794,7 +794,7 @@ Shader "Water/FFT Ocean"
                     float troughNorm = saturate(troughDepth / aoScale);
                     float steepness = lerp(0.65, 1.20, saturate((1.0 - macroNormal.y) * 2.2));
                     float troughFactor = troughNorm * steepness * (1.0 - foam * 0.5);
-                    ao = clamp(1.0 - _TroughAOStrength * troughFactor, 0.15, 1.0);
+                    ao = clamp(1.0 - _TroughAOStrength * troughFactor, 0.38, 1.0);
                 }
                 return ao;
             }
@@ -811,7 +811,8 @@ Shader "Water/FFT Ocean"
                 float macroSunDot = dot(macroNormal, sun.direction);
                 float nlMacro = saturate(macroSunDot);
                 float macroNV = max(saturate(dot(macroNormal, view)), 0.001);
-                float omL = 1.0 - nlMacro;
+                float entryCos = saturate(abs(macroSunDot) * 0.65 + 0.35 * saturate(sun.direction.y) + 0.25);
+                float omL = 1.0 - entryCos;
                 float omL2 = omL * omL;
                 float incidentTransmission = 1.0 - (kWaterF0 + (1.0 - kWaterF0) * (omL2 * omL2 * omL));
 
@@ -825,7 +826,7 @@ Shader "Water/FFT Ocean"
                 float3 crestTint = lerp(_ScatterColor.rgb, _CrestColor.rgb, thinColorWeight);
                 float crestFoamDamp = 1.0 - saturate(foam) * 0.85;
                 crestSSS = crestTint * (waveThinness * (backCrest * 1.85 + sideCrest) * _CrestScatter
-                    * incidentTransmission * sunUp * directSunVis * crestFoamDamp) * sun.color;
+                    * incidentTransmission * sunUp * lerp(0.28, 1.0, directSunVis) * crestFoamDamp) * sun.color;
 
                 float viewBody = lerp(0.28, 1.0, macroNV * sqrt(macroNV));
                 float wrapLight = saturate((macroSunDot + 0.35) / 1.35);
@@ -1160,12 +1161,13 @@ Shader "Water/FFT Ocean"
                 float sunLum = Luminance(sun.color);
                 float3 foamSunTint = lerp(sun.color, sunLum.xxx, _FoamSunDesaturation);
                 float3 foamAmbient = macroAmbientSH * (_FoamAmbientTint * atmosphere.ambientScale)
-                    * lerp(0.45, 1.0, troughSkyAO);
+                    * lerp(0.65, 1.0, troughSkyAO);
                 float foamSunVisibility = sunUp * directSunVis;
 
                 // 水下气泡在菲涅尔反射之下，保留未侵蚀的宽广轮廓。
                 float churnNl = saturate(dot(macroNormal, sun.direction));
-                float3 churnDirect = foamSunTint * (foamSunVisibility * lerp(_FoamShadowFloor, 1.0, churnNl));
+                float3 churnDirect = foamSunTint * (sunUp * lerp(_FoamShadowFloor * 0.65, 1.0,
+                    directSunVis * lerp(_FoamShadowFloor, 1.0, churnNl)));
                 float3 aeratedUnderwater = lerp(underwater, _SubsurfaceFoamColor.rgb * (churnDirect + foamAmbient),
                     foamLayers.churnMask);
                 float surfaceFoamMask = max(foamLayers.capMask, foamLayers.laceMask);
@@ -1174,6 +1176,10 @@ Shader "Water/FFT Ocean"
                 float ssrFresnelTarget = ssrSchlick * lerp(1.0, 0.55, envRoughness);
                 fresnel = lerp(fresnel, max(fresnel, ssrFresnelTarget),
                     ssrConfidence * saturate(_SSRFresnelBoost));
+            #if defined(_OCEAN_REFRACTION)
+                float shoreFresnelFade = smoothstep(0.0, 0.05, verticalDepth);
+                fresnel *= lerp(1.0, shoreFresnelFade, shallowMask);
+            #endif
                 float3 water = (1.0 - fresnel) * aeratedUnderwater + fresnel * environment
                     + directSpecular * (1.0 - surfaceFoamMask * 0.85);
 
@@ -1182,7 +1188,8 @@ Shader "Water/FFT Ocean"
                 float foamNl = saturate(foamNdotL);
                 float foamWrap = saturate((foamNdotL + 0.35) / 1.35);
                 float foamDiffuse = lerp(foamNl, foamWrap, 0.35);
-                float3 capDirect = foamSunTint * (foamSunVisibility * lerp(_FoamShadowFloor, 1.0, foamDiffuse));
+                float3 capDirect = foamSunTint * (sunUp * lerp(_FoamShadowFloor * 0.75, 1.0,
+                    directSunVis * lerp(_FoamShadowFloor, 1.0, foamDiffuse)));
                 float3 surfaceFoamLight = _FoamColor.rgb * (capDirect + foamAmbient);
                 float capEdge = 4.0 * foamLayers.capMask * (1.0 - foamLayers.capMask);
                 float thinEdgeMask = saturate(foamLayers.laceMask + capEdge) * (1.0 - foamLayers.capMask);
@@ -1252,9 +1259,9 @@ Shader "Water/FFT Ocean"
                 dynSlope *= rcp(1.0 + length(dynSlope) * 0.18);
                 surface.slope += dynSlope;
                 float wakeFoam = dynWave.a * (_OceanDynamicWaveParams.w * _DynamicWaveFoamStrength * dynFade);
-                float wakeBubbleMask = smoothstep(0.03, 0.52, wakeFoam);
-                float dynCrestSignal = smoothstep(0.04, 0.16, dynWave.r) * smoothstep(0.10, 0.42, length(dynSlope));
-                float wakeSurfaceFoam = max(wakeFoam * dynCrestSignal, smoothstep(0.58, 0.92, wakeFoam));
+                float wakeBubbleMask = smoothstep(0.08, 0.58, wakeFoam);
+                float dynCrestSignal = smoothstep(0.03, 0.14, dynWave.r) * smoothstep(0.08, 0.36, length(dynSlope));
+                float wakeSurfaceFoam = max(wakeFoam * dynCrestSignal * 0.85, smoothstep(0.32, 0.82, wakeFoam) * 0.72);
                 float rawWaveFoam = saturate(surface.foam * shoreFoamScale + breakerFoam + wakeSurfaceFoam);
                 float2 macroSlope = surface.slope;
                 float3 macroNormal = normalize(float3(-macroSlope.x, 1.0, -macroSlope.y));
@@ -1326,7 +1333,7 @@ Shader "Water/FFT Ocean"
                     + rain.slope * _SSRRainScale;
                 float3 ssrNormal = normalize(float3(-ssrSlope.x, 1.0, -ssrSlope.y));
             #if defined(_OCEAN_REFRACTION) || defined(_DEBUG_MODE_REFRACTIONDEPTH)
-                bool rawValidDepth = (depthGap > 0.002) && (sceneDepth < 0.999 * _ProjectionParams.z);
+                bool rawValidDepth = (depthGap > 0.0002) && (sceneDepth < 0.999 * _ProjectionParams.z);
             #endif
                 float3 view = GetWorldSpaceNormalizeViewDir(input.positionWS);
             #if defined(_OCEAN_REFRACTION)
@@ -1418,6 +1425,16 @@ Shader "Water/FFT Ocean"
                         refractedColor = SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_CameraOpaqueTexture,
                             UnityStereoTransformScreenSpaceTex(safeUV), 0).rgb;
                     }
+                }
+
+                if (validMask < 0.5 && sceneDepth < 0.999 * _ProjectionParams.z
+                    && depthGap > -0.05 && depthGap < 0.08 && rawFloorPosWS.y <= input.positionWS.y + 0.12)
+                {
+                    refractedColor = SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_CameraOpaqueTexture,
+                        UnityStereoTransformScreenSpaceTex(screenUV), 0).rgb;
+                    validMask = 1.0;
+                    skyBorderMask = 1.0;
+                    floorPosWS = rawFloorPosWS;
                 }
 
                 // Differentiate the selected floor in uniform control flow before caustics and debug branches.

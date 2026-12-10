@@ -88,7 +88,7 @@ public sealed class OceanShallowRefractionEditModeTests
         Assert.That(shader, Does.Contain("refractOffset * 0.5"));
         Assert.That(shader, Does.Contain("SAMPLE_TEXTURE2D_X_LOD(_CameraDepthTexture"));
         Assert.That(shader, Does.Contain("smoothstep(0.55, 0.0, skyNear) * lerp(1.0, 0.35, skyFar)"));
-        Assert.That(Regex.Matches(shader, @"\bSAMPLE_TEXTURE2D_X_LOD\(_CameraOpaqueTexture\b").Count, Is.EqualTo(1));
+        Assert.That(Regex.Matches(shader, @"\bSAMPLE_TEXTURE2D_X_LOD\(_CameraOpaqueTexture\b").Count, Is.EqualTo(2));
         Assert.That(shader, Does.Not.Contain("SampleSceneColor("));
     }
 
