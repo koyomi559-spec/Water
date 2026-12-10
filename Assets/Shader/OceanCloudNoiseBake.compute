@@ -1,0 +1,157 @@
+#pragma kernel CS_BakeShape3D
+#pragma kernel CS_BakeDetail3D
+#pragma kernel CS_BakeWeather2D
+
+RWTexture3D<float4> _ShapeNoiseOut;
+RWTexture3D<float4> _DetailNoiseOut;
+RWTexture2D<float4> _WeatherMapOut;
+
+uint3 HashCell(uint3 cell)
+{
+    cell = cell * 1664525u + 1013904223u;
+    cell.x += cell.y * cell.z;
+    cell.y += cell.z * cell.x;
+    cell.z += cell.x * cell.y;
+    cell ^= cell >> 16u;
+    cell.x += cell.y * cell.z;
+    cell.y += cell.z * cell.x;
+    cell.z += cell.x * cell.y;
+    return cell;
+}
+
+float3 RandomCell(int3 cell, int period)
+{
+    // All the periods below are powers of two, including the wrap of negative cells.
+    return float3(HashCell(uint3(cell & (period - 1))) >> 8u) * (1.0 / 16777216.0);
+}
+
+float3 Fade(float3 x)
+{
+    return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+}
+
+float Perlin(float3 uv, int period)
+{
+    float3 p = uv * period;
+    int3 cell = int3(floor(p));
+    float3 f = frac(p);
+    float3 blend = Fade(f);
+    float value = 0.0;
+    [unroll]
+    for (int corner = 0; corner < 8; ++corner)
+    {
+        int3 offset = int3(corner & 1, (corner >> 1) & 1, corner >> 2);
+        float3 gradient = RandomCell(cell + offset, period) * 2.0 - 1.0;
+        gradient *= rsqrt(max(dot(gradient, gradient), 1e-5));
+        float3 weight = lerp(1.0 - blend, blend, float3(offset));
+        value += dot(gradient, f - offset) * weight.x * weight.y * weight.z;
+    }
+    return saturate(0.5 + 0.85 * value);
+}
+
+float Worley(float3 uv, int period)
+{
+    float3 p = uv * period;
+    int3 cell = int3(floor(p));
+    float3 f = frac(p);
+    float nearest = 1.0;
+    [loop]
+    for (int z = -1; z <= 1; ++z)
+    {
+        [unroll]
+        for (int y = -1; y <= 1; ++y)
+        {
+            [unroll]
+            for (int x = -1; x <= 1; ++x)
+            {
+                int3 offset = int3(x, y, z);
+                float3 delta = offset + RandomCell(cell + offset, period) - f;
+                nearest = min(nearest, dot(delta, delta));
+            }
+        }
+    }
+    return 1.0 - sqrt(nearest);
+}
+
+float WorleyCrisp(float3 uv, int period)
+{
+    return saturate((Worley(uv, period) - 0.14) / 0.80);
+}
+
+float WorleyFBM(float3 octaves)
+{
+    return dot(octaves, float3(0.625, 0.25, 0.125));
+}
+
+[numthreads(4, 4, 4)]
+void CS_BakeShape3D(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id >= 128u)) return;
+    float3 uv = (float3(id) + 0.5) / 128.0;
+    float perlin = saturate((Perlin(uv, 4) * 0.50 + Perlin(uv, 8) * 0.28
+        + Perlin(uv, 16) * 0.14 + Perlin(uv, 32) * 0.08 - 0.18) / 0.64);
+    float w4 = WorleyCrisp(uv, 4);
+    float w8 = WorleyCrisp(uv, 8);
+    float w16 = WorleyCrisp(uv, 16);
+    float w32 = WorleyCrisp(uv, 32);
+    float w64 = WorleyCrisp(uv, 64);
+    float low = WorleyFBM(float3(w4, w8, w16));
+    float medium = WorleyFBM(float3(w8, w16, w32));
+    float high = WorleyFBM(float3(w16, w32, w64));
+    float perlinWorley = saturate(lerp(low, 1.0, perlin));
+    _ShapeNoiseOut[id] = float4(perlinWorley, low, medium, high);
+}
+
+[numthreads(4, 4, 4)]
+void CS_BakeDetail3D(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id >= 32u)) return;
+    float3 uv = (float3(id) + 0.5) / 32.0 + float3(0.31, 0.17, 0.43);
+    float w4 = WorleyCrisp(uv, 4);
+    float w8 = WorleyCrisp(uv, 8);
+    float w16 = WorleyCrisp(uv, 16);
+    _DetailNoiseOut[id] = float4(w4, w8, w16, 1.0);
+}
+
+// Return the value and its two derivatives in cell coordinates.
+float3 ValueNoise2D(float2 uv, int2 period)
+{
+    float2 p = uv * period;
+    int2 cell = int2(floor(p));
+    float2 f = frac(p);
+    float2 blend = Fade(float3(f, 0.0)).xy;
+    float2 derivative = 30.0 * f * f * (f - 1.0) * (f - 1.0);
+    float a = RandomCell(int3(cell & (period - 1), 7), 1024).x;
+    float b = RandomCell(int3((cell + int2(1, 0)) & (period - 1), 7), 1024).x;
+    float c = RandomCell(int3((cell + int2(0, 1)) & (period - 1), 7), 1024).x;
+    float d = RandomCell(int3((cell + 1) & (period - 1), 7), 1024).x;
+    float low = lerp(a, b, blend.x);
+    float high = lerp(c, d, blend.x);
+    return float3(lerp(low, high, blend.y),
+        derivative.x * lerp(b - a, d - c, blend.y), derivative.y * (high - low));
+}
+
+float2 Curl(float2 uv, int period)
+{
+    float2 gradient = ValueNoise2D(uv, int2(period, period)).yz;
+    return float2(gradient.y, -gradient.x);
+}
+
+[numthreads(8, 8, 1)]
+void CS_BakeWeather2D(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= 256u)) return;
+    float2 uv = (float2(id.xy) + 0.5) / 256.0;
+    float coverage = saturate(0.72 * ValueNoise2D(uv, int2(4, 4)).x + 0.28 * ValueNoise2D(uv + 0.31, int2(16, 16)).x);
+    coverage = smoothstep(0.16, 0.84, coverage);
+    float type = ValueNoise2D(uv + float2(0.11, 0.37), int2(4, 4)).x;
+    float topHeight = ValueNoise2D(uv + float2(0.53, 0.27), int2(8, 8)).x;
+    float2 curlUV = uv + 0.065 * Curl(uv, 2) + 0.022 * Curl(uv + 0.27, 4);
+    float macro = ValueNoise2D(curlUV + float2(0.61, 0.17), int2(2, 4)).x;
+    float broad = pow(saturate(1.0 - abs(ValueNoise2D(curlUV, int2(2, 8)).x * 2.0 - 1.0)), 1.45);
+    float medium = pow(saturate(1.0 - abs(ValueNoise2D(curlUV + float2(0.19, 0.41), int2(4, 16)).x * 2.0 - 1.0)), 1.75);
+    float fine = pow(saturate(1.0 - abs(ValueNoise2D(curlUV + float2(0.37, 0.13), int2(8, 32)).x * 2.0 - 1.0)), 2.1);
+    float cirrusBase = saturate((broad * 0.48 + medium * 0.32 + fine * 0.20) * 1.35);
+    float cirrus = saturate(cirrusBase * lerp(0.25, 1.25, smoothstep(0.20, 0.80, macro)));
+    _WeatherMapOut[id.xy] = float4(coverage, type, topHeight, cirrus);
+}

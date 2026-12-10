@@ -70,15 +70,25 @@ namespace Water.Ocean
                             atmosphere.ApplyCurrentGlobalsOnly();
                         }
                     }
-                    var atmosphereFeature = OceanAtmosphereRendererFeature.ActiveInstance;
-                    if (atmosphereFeature != null && OceanAtmosphereController.ActiveController != null
-                        && OceanAtmosphereController.ActiveController.gameObject.scene == scene
-                        && OceanAtmosphereController.ActiveController.UsePhysicalAtmosphere)
+                    var controller = OceanAtmosphereController.ActiveController;
+                    if (controller != null && controller.gameObject.scene == scene)
                     {
                         Camera camera = cameraOverride != null ? cameraOverride : Camera.main;
                         Vector3 sunDirection = Shader.GetGlobalVector(OceanAtmosphereController.PhysicalSunDirectionId);
-                        atmosphereFeature.MarkDirty();
-                        atmosphereFeature.RefreshLutsImmediate(sunDirection, camera != null ? camera.transform.position.y : 12f);
+                        var atmosphereFeature = OceanAtmosphereRendererFeature.ActiveInstance;
+                        if (atmosphereFeature != null && controller.UsePhysicalAtmosphere)
+                        {
+                            atmosphereFeature.MarkDirty();
+                            atmosphereFeature.RefreshLutsImmediate(sunDirection, camera != null ? camera.transform.position.y : 12f);
+                        }
+
+                        var cloudsFeature = OceanVolumetricCloudsRendererFeature.ActiveInstance;
+                        if (cloudsFeature != null && controller.UseVolumetricClouds)
+                        {
+                            cloudsFeature.MarkEnvDirty();
+                            cloudsFeature.ResetHistory();
+                            cloudsFeature.RefreshCloudsImmediate(camera, sunDirection);
+                        }
                     }
                 }
             }
@@ -105,6 +115,7 @@ namespace Water.Ocean
         /// <summary>Requests a reset of the camera history on the next URP render.</summary>
         public static bool ResetTemporalHistory(Camera camera)
         {
+            OceanVolumetricCloudsRendererFeature.ActiveInstance?.ResetHistory();
             if (camera == null || !camera.TryGetComponent(out UniversalAdditionalCameraData cameraData))
                 return false;
 

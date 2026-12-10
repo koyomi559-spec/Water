@@ -70,6 +70,7 @@ MonoBehaviour:
   - {fileID: -1878332245247344467}
   - {fileID: -4260602991430921750}
   - {fileID: 3437312001274731001}
+  - {fileID: 103311316901000145}
   m_RendererFeatureMap: adc0de57c6d2eee5ea11cb26274cdfc4
   m_UseNativeRenderPass: 0
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
@@ -119,6 +120,28 @@ MonoBehaviour:
   m_CopyDepthMode: 0
   m_AccurateGbufferNormals: 0
   m_IntermediateTextureMode: 1
+--- !u!114 &103311316901000145
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a4ab257dba3d3de4abc26801333711f5, type: 3}
+  m_Name: OceanVolumetricClouds
+  m_EditorClassIdentifier: 
+  m_Active: 1
+  noiseBakeCompute: {fileID: 7200000, guid: e036a0dc8eaa5a34db09512ac3399c66, type: 3}
+  volumetricCloudsCompute: {fileID: 7200000, guid: 49f6a3a8fb874d24b83eaee84d41129d,
+    type: 3}
+  compositeShader: {fileID: 4800000, guid: 42a263228456b2849837e4e0cdc92071, type: 3}
+  weatherMapOverride: {fileID: 0}
+  cirrusMapOverride: {fileID: 0}
+  debugMode: 0
+  shadowAndEnvPassEvent: 247
+  compositePassEvent: 402
 --- !u!114 &3437312001274731001
 MonoBehaviour:
   m_ObjectHideFlags: 0

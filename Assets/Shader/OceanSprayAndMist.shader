@@ -124,7 +124,7 @@ Shader "Water/Ocean Spray & Mist"
                 half alpha = _BaseColor.a * input.color.a * shape * nearFade * depthFade;
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
                 Light sun = GetMainLight();
-                half cloudVis = EvaluateProceduralCloudTransmittance(input.positionWS, sun.direction, ResolveOceanClouds());
+                half cloudVis = SampleOceanCloudShadowTransmittance(input.positionWS, sun.direction);
                 float3 viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);
                 half forwardScatter = (half)(pow(saturate(dot(viewDirWS, -sun.direction)),
                     _ForwardScatterPower) * _ForwardScatterStrength);

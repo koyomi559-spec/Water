@@ -18,6 +18,21 @@ float _OceanGlobalAmbientScale;
 
 // x = activeWeight, y = invWidth, z = invHeight, w = isRenderingPlanarReflection
 float4 _OceanPlanarReflectionParams;
+TEXTURE2D(_OceanCloudShadowMap);
+float4x4 _OceanCloudShadowMatrix;
+float4 _OceanCloudShadowParams; // strength, ready, half extent (m), base altitude (m)
+float _OceanVolumetricCloudWeight;
+float _OceanCloudDebugMode;
+float _OceanVolCloudCameraReady;
+float4 _OceanVolCloudLayerParams;  // bottom (m), thickness (m), type, erosion
+float4 _OceanVolCloudCirrusParams; // coverage, density, altitude (m), scale (1/m)
+float4 _OceanVolCloudLightParams;  // powder strength, scattering octave gain, wind shear (m/s), reserved
+float4 _OceanVolCloudWindOffset;   // main wind displacement XZ (m), cirrus displacement XZ (m)
+
+half GetOceanVolumetricCloudWeight()
+{
+    return saturate((half)_OceanVolumetricCloudWeight);
+}
 
 // A zero cloud weight keeps the legacy atmosphere path active.
 float4 _OceanCloudParams0; // weight, coverage, density, altitude in metres
@@ -457,6 +472,35 @@ half EvaluateProceduralCloudTransmittance(float3 positionWS, float3 sunDirection
         transmittance = lerp(1.0h, rawTrans, (half)(clouds.weight * clouds.shadowStrength) * sunUp);
     }
     return transmittance;
+}
+
+// The shadow pass writes UVs using the same platform Y convention.
+float3 ProjectOceanCloudShadow(float3 positionWS)
+{
+    float3 ndc = mul(_OceanCloudShadowMatrix, float4(positionWS, 1.0)).xyz;
+    float2 uv = ndc.xy * 0.5 + 0.5;
+#if UNITY_UV_STARTS_AT_TOP
+    uv.y = 1.0 - uv.y;
+#endif
+    return float3(uv, ndc.z);
+}
+
+half SampleOceanCloudShadowTransmittance(float3 positionWS, float3 sunDirection)
+{
+    UNITY_BRANCH
+    if (_OceanCloudShadowParams.y > 0.5)
+    {
+        float3 projection = ProjectOceanCloudShadow(positionWS);
+        float2 edge = min(projection.xy, 1.0 - projection.xy);
+        float edgeDistance = min(edge.x, edge.y);
+        if (edgeDistance <= 0.0 || projection.z < 0.0 || projection.z > 1.0)
+            return 1.0h;
+
+        half transmittance = SAMPLE_TEXTURE2D_LOD(_OceanCloudShadowMap, sampler_LinearClamp, projection.xy, 0).r;
+        half strength = saturate((half)_OceanCloudShadowParams.x) * (half)smoothstep(0.0, 0.08, edgeDistance);
+        return lerp(1.0h, saturate(transmittance), strength);
+    }
+    return EvaluateProceduralCloudTransmittance(positionWS, sunDirection, ResolveOceanClouds());
 }
 
 half3 SampleAtmosphereSkyWithSunAndClouds(float3 originWS, float3 ray, OceanAtmosphere atmosphere,

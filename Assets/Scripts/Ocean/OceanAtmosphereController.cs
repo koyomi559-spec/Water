@@ -49,6 +49,19 @@ namespace Water.Ocean
         public Color skyTint;
         public Color nightSkyColor;
         public Color sunArtisticTint;
+
+        [Range(0f, 1f)] public float volumetricCloudWeight;
+        [Min(200f)] public float cloudLayerBottomAltitude;
+        [Min(200f)] public float cloudLayerThickness;
+        [Range(0f, 1f)] public float cloudType;
+        [Range(0f, 1f)] public float cloudDetailErosion;
+        [Range(0f, 1f)] public float cirrusCoverage;
+        [Range(0f, 2f)] public float cirrusDensity;
+        [Min(3000f)] public float cirrusAltitude;
+        [Min(0.00001f)] public float cirrusScale;
+        [Range(0f, 1f)] public float cloudPowderStrength;
+        public bool useGlobalOceanWind;
+        [Min(0f)] public float cloudWindShear;
     }
 
     [ExecuteAlways]
@@ -90,6 +103,20 @@ namespace Water.Ocean
                 ApplyCurrentGlobalsOnly();
             }
         }
+
+        public bool UseVolumetricClouds
+        {
+            get => GetProfileSettings(activeProfile).volumetricCloudWeight > 0.0001f;
+            set
+            {
+                ref AtmosphereProfileSettings profile = ref GetStoredProfile(activeProfile);
+                var settings = GetProfileSettings(activeProfile);
+                settings.volumetricCloudWeight = value ? 1f : 0f;
+                profile = settings;
+                ApplyVolumetricCloudGlobals(settings);
+            }
+        }
+
         public event Action<BuiltInOceanProfile> ProfileApplied;
 
         private static readonly int AtmosphereWeightId = Shader.PropertyToID("_OceanGlobalAtmosphereWeight");
@@ -103,6 +130,15 @@ namespace Water.Ocean
         private static readonly int CloudWindOffsetId = Shader.PropertyToID("_OceanCloudWindOffset");
         private static readonly int CloudLightColorId = Shader.PropertyToID("_OceanCloudLightColor");
         private static readonly int CloudShadowColorId = Shader.PropertyToID("_OceanCloudShadowColor");
+        private static readonly int OceanWindDirectionId = Shader.PropertyToID("_OceanWindDirection");
+        private static readonly int VolumetricCloudWeightId = Shader.PropertyToID("_OceanVolumetricCloudWeight");
+        private static readonly int CloudDebugModeId = Shader.PropertyToID("_OceanCloudDebugMode");
+        private static readonly int CloudShadowParamsId = Shader.PropertyToID("_OceanCloudShadowParams");
+        private static readonly int CloudCameraReadyId = Shader.PropertyToID("_OceanVolCloudCameraReady");
+        private static readonly int VolCloudLayerParamsId = Shader.PropertyToID("_OceanVolCloudLayerParams");
+        private static readonly int VolCloudCirrusParamsId = Shader.PropertyToID("_OceanVolCloudCirrusParams");
+        private static readonly int VolCloudLightParamsId = Shader.PropertyToID("_OceanVolCloudLightParams");
+        private static readonly int VolCloudWindOffsetId = Shader.PropertyToID("_OceanVolCloudWindOffset");
         private static readonly int WetnessGlobalParamsId = Shader.PropertyToID("_OceanWetnessGlobalParams");
 
         internal static readonly int PhysicalWeightId = Shader.PropertyToID("_OceanPhysAtmosphereWeight");
@@ -141,6 +177,18 @@ namespace Water.Ocean
                         cloudLightColor = new Color(1f, 0.95f, 0.88f), cloudMultiScatter = 0.24f,
                         cloudShadowColor = new Color(0.32f, 0.43f, 0.80f), cloudPhaseG = 0.71f,
                         cloudWindSpeed = new Vector2(12f, 5f),
+                        volumetricCloudWeight = 1f,
+                        cloudLayerBottomAltitude = 1300f,
+                        cloudLayerThickness = 2400f,
+                        cloudType = 0.58f,
+                        cloudDetailErosion = 0.42f,
+                        cirrusCoverage = 0.38f,
+                        cirrusDensity = 0.65f,
+                        cirrusAltitude = 9000f,
+                        cirrusScale = 0.00018f,
+                        cloudPowderStrength = 0.55f,
+                        useGlobalOceanWind = true,
+                        cloudWindShear = 12f,
                         physicalAtmosphereWeight = 1f,
                         rayleighScale = 1.30f, mieScatteringScale = 1.55f, mieAnisotropy = 0.86f, ozoneScale = 1.15f,
                         atmosphereExposure = 5.4f, seaSaltFogDensity = 0.0018f, seaSaltFogHeightFalloff = 0.036f,
@@ -166,6 +214,18 @@ namespace Water.Ocean
                         cloudLightColor = new Color(1f, 0.99f, 0.96f), cloudMultiScatter = 0.40f,
                         cloudShadowColor = new Color(0.72f, 0.81f, 0.95f), cloudPhaseG = 0.62f,
                         cloudWindSpeed = new Vector2(7f, 2f),
+                        volumetricCloudWeight = 1f,
+                        cloudLayerBottomAltitude = 1600f,
+                        cloudLayerThickness = 1800f,
+                        cloudType = 0.42f,
+                        cloudDetailErosion = 0.36f,
+                        cirrusCoverage = 0.46f,
+                        cirrusDensity = 0.58f,
+                        cirrusAltitude = 9000f,
+                        cirrusScale = 0.00020f,
+                        cloudPowderStrength = 0.40f,
+                        useGlobalOceanWind = true,
+                        cloudWindShear = 10f,
                         physicalAtmosphereWeight = 1f,
                         rayleighScale = 0.85f, mieScatteringScale = 0.80f, mieAnisotropy = 0.72f, ozoneScale = 0.55f,
                         atmosphereExposure = 6.2f, seaSaltFogDensity = 0.0012f, seaSaltFogHeightFalloff = 0.042f,
@@ -191,6 +251,18 @@ namespace Water.Ocean
                         cloudLightColor = new Color(0.88f, 0.95f, 1f), cloudMultiScatter = 0.18f,
                         cloudShadowColor = new Color(0.49f, 0.57f, 0.67f), cloudPhaseG = 0.68f,
                         cloudWindSpeed = new Vector2(23f, 9f),
+                        volumetricCloudWeight = 1f,
+                        cloudLayerBottomAltitude = 950f,
+                        cloudLayerThickness = 3200f,
+                        cloudType = 0.85f,
+                        cloudDetailErosion = 0.48f,
+                        cirrusCoverage = 0.24f,
+                        cirrusDensity = 0.55f,
+                        cirrusAltitude = 9000f,
+                        cirrusScale = 0.00015f,
+                        cloudPowderStrength = 0.65f,
+                        useGlobalOceanWind = true,
+                        cloudWindShear = 15f,
                         physicalAtmosphereWeight = 1f,
                         rayleighScale = 0.52f, mieScatteringScale = 2.65f, mieAnisotropy = 0.78f, ozoneScale = 0.35f,
                         atmosphereExposure = 2.95f, seaSaltFogDensity = 0.0044f, seaSaltFogHeightFalloff = 0.022f,
@@ -264,24 +336,45 @@ namespace Water.Ocean
 
         public AtmosphereProfileSettings GetProfileSettings(BuiltInOceanProfile profile)
         {
-            AtmosphereProfileSettings settings = GetStoredProfile(profile);
-            if (settings.atmosphereExposure > 0f)
+            var settings = GetStoredProfile(profile);
+            bool needsAtmosphereDefaults = !(settings.atmosphereExposure > 0f);
+            if (!needsAtmosphereDefaults && settings.cloudLayerThickness > 0f)
                 return settings;
 
             // Unity deserializes fields added to an existing scene as zero. Preserve its authored legacy values.
             AtmosphereProfileSettings defaults = CreateBuiltInProfile(profile);
-            settings.physicalAtmosphereWeight = defaults.physicalAtmosphereWeight;
-            settings.rayleighScale = defaults.rayleighScale;
-            settings.mieScatteringScale = defaults.mieScatteringScale;
-            settings.mieAnisotropy = defaults.mieAnisotropy;
-            settings.ozoneScale = defaults.ozoneScale;
-            settings.atmosphereExposure = defaults.atmosphereExposure;
-            settings.seaSaltFogDensity = defaults.seaSaltFogDensity;
-            settings.seaSaltFogHeightFalloff = defaults.seaSaltFogHeightFalloff;
-            settings.sunDiskIntensity = defaults.sunDiskIntensity;
-            settings.skyTint = defaults.skyTint;
-            settings.nightSkyColor = defaults.nightSkyColor;
-            settings.sunArtisticTint = defaults.sunArtisticTint;
+            if (needsAtmosphereDefaults)
+            {
+                settings.physicalAtmosphereWeight = defaults.physicalAtmosphereWeight;
+                settings.rayleighScale = defaults.rayleighScale;
+                settings.mieScatteringScale = defaults.mieScatteringScale;
+                settings.mieAnisotropy = defaults.mieAnisotropy;
+                settings.ozoneScale = defaults.ozoneScale;
+                settings.atmosphereExposure = defaults.atmosphereExposure;
+                settings.seaSaltFogDensity = defaults.seaSaltFogDensity;
+                settings.seaSaltFogHeightFalloff = defaults.seaSaltFogHeightFalloff;
+                settings.sunDiskIntensity = defaults.sunDiskIntensity;
+                settings.skyTint = defaults.skyTint;
+                settings.nightSkyColor = defaults.nightSkyColor;
+                settings.sunArtisticTint = defaults.sunArtisticTint;
+            }
+
+            if (settings.cloudLayerThickness <= 0f)
+            {
+                settings.volumetricCloudWeight = defaults.volumetricCloudWeight;
+                settings.cloudLayerBottomAltitude = defaults.cloudLayerBottomAltitude;
+                settings.cloudLayerThickness = defaults.cloudLayerThickness;
+                settings.cloudType = defaults.cloudType;
+                settings.cloudDetailErosion = defaults.cloudDetailErosion;
+                settings.cirrusCoverage = defaults.cirrusCoverage;
+                settings.cirrusDensity = defaults.cirrusDensity;
+                settings.cirrusAltitude = defaults.cirrusAltitude;
+                settings.cirrusScale = defaults.cirrusScale;
+                settings.cloudPowderStrength = defaults.cloudPowderStrength;
+                settings.useGlobalOceanWind = defaults.useGlobalOceanWind;
+                settings.cloudWindShear = defaults.cloudWindShear;
+            }
+
             return settings;
         }
 
@@ -398,8 +491,30 @@ namespace Water.Ocean
                 BuiltInOceanProfile.NordicStorm => new Vector4(0f, 0.55f, 1.35f, 0.85f),
                 _ => Vector4.zero
             });
+            ApplyVolumetricCloudGlobals(settings);
             ApplyWindOffset(settings);
             ApplyPhysicalGlobals(settings);
+        }
+
+        private static void ApplyVolumetricCloudGlobals(AtmosphereProfileSettings settings)
+        {
+            Shader.SetGlobalVector(VolCloudLayerParamsId, new Vector4(settings.cloudLayerBottomAltitude,
+                settings.cloudLayerThickness, settings.cloudType, settings.cloudDetailErosion));
+            Shader.SetGlobalVector(VolCloudCirrusParamsId, new Vector4(settings.cirrusCoverage,
+                settings.cirrusDensity, settings.cirrusAltitude, settings.cirrusScale));
+            Shader.SetGlobalVector(VolCloudLightParamsId,
+                new Vector4(settings.cloudPowderStrength, 0.55f, settings.cloudWindShear, 0f));
+            float weight = settings.cloudWeight > 0.0001f ? Mathf.Clamp01(settings.volumetricCloudWeight) : 0f;
+            Shader.SetGlobalFloat(VolumetricCloudWeightId, weight);
+            if (weight <= 0.0001f)
+                ClearVolumetricCloudFrame();
+        }
+
+        private static void ClearVolumetricCloudFrame()
+        {
+            Shader.SetGlobalFloat(CloudCameraReadyId, 0f);
+            Shader.SetGlobalFloat(CloudDebugModeId, 0f);
+            Shader.SetGlobalVector(CloudShadowParamsId, Vector4.zero);
         }
 
         private void ApplyPhysicalGlobals(AtmosphereProfileSettings settings)
@@ -446,6 +561,8 @@ namespace Water.Ocean
             Shader.SetGlobalFloat(SkyDebugModeId, 0f);
             Shader.SetGlobalVector(PhysicalSunDirectionId, Vector4.zero);
             Shader.SetGlobalVector(CloudParams0Id, Vector4.zero);
+            Shader.SetGlobalFloat(VolumetricCloudWeightId, 0f);
+            ClearVolumetricCloudFrame();
             Shader.SetGlobalVector(WetnessGlobalParamsId, Vector4.zero);
         }
 
@@ -468,6 +585,27 @@ namespace Water.Ocean
             Shader.SetGlobalVector(CloudWindOffsetId, new Vector4(
                 (float)(settings.cloudWindSpeed.x * cloudTime), (float)(settings.cloudWindSpeed.y * cloudTime),
                 settings.cloudDetailWarp, settings.cloudHorizonFade));
+
+            Vector2 baseVelocity = settings.cloudWindSpeed;
+            Vector2 windDirection = baseVelocity.normalized;
+            if (settings.useGlobalOceanWind)
+            {
+                Vector4 wind = Shader.GetGlobalVector(OceanWindDirectionId);
+                Vector2 oceanDirection = new Vector2(wind.x, wind.y);
+                if (oceanDirection.sqrMagnitude > 0.0001f)
+                {
+                    windDirection = oceanDirection.normalized;
+                    baseVelocity = windDirection * NonNegative(wind.z);
+                }
+            }
+
+            // Give the upper layer both a speed difference and a crosswind component.
+            Vector2 shearDirection = new Vector2(windDirection.x - windDirection.y,
+                windDirection.y + windDirection.x) * 0.70710678f;
+            Vector2 cirrusVelocity = baseVelocity + shearDirection * NonNegative(settings.cloudWindShear);
+            Shader.SetGlobalVector(VolCloudWindOffsetId, new Vector4(
+                (float)(baseVelocity.x * cloudTime), (float)(baseVelocity.y * cloudTime),
+                (float)(cirrusVelocity.x * cloudTime), (float)(cirrusVelocity.y * cloudTime)));
         }
 
         private Material GetOceanMaterial(MeshRenderer renderer, bool playing)

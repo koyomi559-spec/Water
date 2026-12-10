@@ -1,0 +1,647 @@
+#pragma kernel CS_CloudShadow
+#pragma kernel CS_BlurCloudShadow
+#pragma kernel CS_RaymarchClouds
+#pragma kernel CS_ReprojectClouds
+#pragma kernel CS_CompositeEnvMap
+
+SamplerState sampler_LinearClamp;
+SamplerState sampler_LinearRepeat;
+SamplerState sampler_PointClamp;
+
+Texture3D<float4> _ShapeNoise;
+Texture3D<float4> _DetailNoise;
+Texture2D<float4> _WeatherMap;
+Texture2D<float4> _CirrusMap;
+Texture2D<float4> _OceanTransmittanceLut;
+Texture2D<float4> _OceanSkyViewLut;
+Texture2D<float4> _BaseSkyEnvMap;
+Texture2D<float2> _CloudShadowTemp;
+Texture2D<float4> _CloudRaymarch;
+Texture2D<float2> _CloudDepthSteps;
+Texture2D<float4> _CloudHistory;
+Texture2D<float2> _CloudHistoryDepth;
+
+RWTexture2D<float2> _CloudShadowTempOut;
+RWTexture2D<float2> _CloudShadowOut;
+RWTexture2D<float4> _CloudRaymarchOut;
+RWTexture2D<float2> _CloudDepthStepsOut;
+RWTexture2D<float4> _CloudHistoryOut;
+RWTexture2D<float2> _CloudHistoryDepthOut;
+RWTexture2D<float4> _SkyEnvOctaOut;
+
+float _OceanVolumetricCloudWeight;
+float4 _OceanCloudParams0;
+float4 _OceanVolCloudLayerParams;
+float4 _OceanVolCloudCirrusParams;
+float4 _OceanVolCloudLightParams;
+float4 _OceanVolCloudWindOffset;
+float3 _OceanAtmoNightColor;
+float3 _CloudSunDirection;
+float3 _CloudZenithFallback;
+float3 _CloudHorizonFallback;
+float _CloudHasAtmosphere;
+float _CloudUseCirrusOverride;
+
+float3 _CloudShadowCenter;
+float3 _CloudShadowRight;
+float3 _CloudShadowUp;
+float _CloudShadowHalfExtent;
+float _CloudShadowDepth;
+float _CloudShadowFlipY;
+
+float4 _CloudBufferSize; // width, height, reciprocal width, reciprocal height
+float3 _CloudCameraPosition;
+float3 _CloudPrevCameraPosition;
+float4x4 _CloudInvViewProj;
+float4x4 _CloudPrevViewProj;
+float _CloudViewFlipY;
+float _CloudPrevViewFlipY;
+float _CloudEnvViewHeightKm;
+float _CloudDeterministic;
+float _CloudHistoryValid;
+float _CloudHistoryWeight;
+float2 _CloudHistoryWindDeltaKm;
+int _CloudFrameIndex;
+
+static const float kPlanetRadiusKm = 6360.0;
+static const float kAtmosphereRadiusKm = 6460.0;
+static const float kHorizonDistanceSq = (kAtmosphereRadiusKm - kPlanetRadiusKm)
+    * (kAtmosphereRadiusKm + kPlanetRadiusKm);
+static const float kPi = 3.14159265359;
+static const float kNoCloudDistanceKm = 24.0;
+static const float4 kClearCloud = float4(0.0, 0.0, 0.0, 1.0);
+static const uint kBayer[16] = { 0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u };
+
+float CloudBottomKm() { return max(0.2, _OceanVolCloudLayerParams.x * 0.001); }
+float CloudThicknessKm() { return max(0.2, _OceanVolCloudLayerParams.y * 0.001); }
+float3 PlanetPosition(float3 worldKm) { return worldKm + float3(0.0, kPlanetRadiusKm, 0.0); }
+
+bool SphereRoots(float3 origin, float3 ray, float altitudeKm, out float2 roots)
+{
+    float radius = length(origin);
+    float shellRadius = kPlanetRadiusKm + altitudeKm;
+    float projection = dot(origin, ray);
+    float c = (radius - shellRadius) * (radius + shellRadius);
+    float discriminant = projection * projection - c;
+    float root = sqrt(max(0.0, discriminant));
+    // Recover the smaller-magnitude root without subtracting two nearly equal large values.
+    float q = -projection - (projection >= 0.0 ? root : -root);
+    float other = abs(q) > 1e-5 ? c / q : 0.0;
+    roots = float2(min(q, other), max(q, other));
+    return discriminant >= 0.0;
+}
+
+float GroundLimit(float3 origin, float3 ray)
+{
+    float2 roots;
+    if (SphereRoots(origin, ray, 0.0, roots) && roots.x >= 0.0 && dot(origin, ray) < 0.0)
+        return roots.x;
+    return 1e5;
+}
+
+bool CloudInterval(float3 origin, float3 ray, float groundLimit, out float2 interval)
+{
+    interval = 0.0;
+    float2 outer;
+    if (!SphereRoots(origin, ray, CloudBottomKm() + CloudThicknessKm(), outer) || outer.y <= 0.0)
+        return false;
+
+    interval = float2(max(0.0, outer.x), min(outer.y, groundLimit));
+    float2 inner;
+    if (SphereRoots(origin, ray, CloudBottomKm(), inner) && inner.y > interval.x)
+    {
+        if (inner.x > interval.x)
+            interval.y = min(interval.y, inner.x);
+        else
+            interval.x = inner.y;
+    }
+    return interval.y > interval.x;
+}
+
+float Remap01(float value, float oldMin, float oldMax)
+{
+    return saturate((value - oldMin) / max(1e-4, oldMax - oldMin));
+}
+
+float CloudDensity(float3 planetPosition, bool erode)
+{
+    float altitude = length(planetPosition) - kPlanetRadiusKm;
+    float h = (altitude - CloudBottomKm()) / CloudThicknessKm();
+    if (h <= 0.0 || h >= 1.0)
+        return 0.0;
+
+    float2 weatherUV = (planetPosition.xz - _OceanVolCloudWindOffset.xy * 0.001) * 0.032;
+    float3 weather = _WeatherMap.SampleLevel(sampler_LinearRepeat, weatherUV, 0).rgb;
+    float coverage = saturate(_OceanCloudParams0.y * lerp(0.45, 1.65, weather.r));
+    float type = saturate(_OceanVolCloudLayerParams.z + (weather.g - 0.5) * 0.46);
+    float cloudTop = lerp(0.43, 0.99, type) * lerp(0.76, 1.03, weather.b);
+    float flatBase = smoothstep(0.0, lerp(0.11, 0.055, type), h);
+    float billows = 1.0 - smoothstep(cloudTop * lerp(0.60, 0.84, type), cloudTop, h);
+    float profile = flatBase * billows;
+    if (profile <= 0.0 || coverage <= 0.001)
+        return 0.0;
+
+    float2 windDir = dot(_OceanVolCloudWindOffset.xy, _OceanVolCloudWindOffset.xy) > 1e-8
+        ? normalize(_OceanVolCloudWindOffset.xy) : float2(0.92, 0.39);
+    float2 shear = windDir * (_OceanVolCloudLightParams.z * 0.018 * h);
+    float3 shapePosition = float3(planetPosition.x - _OceanVolCloudWindOffset.x * 0.001 + shear.x, altitude,
+        planetPosition.z - _OceanVolCloudWindOffset.y * 0.001 + shear.y);
+    float4 shape = _ShapeNoise.SampleLevel(sampler_LinearRepeat, shapePosition * 0.145, 0);
+    float lowWorley = dot(shape.gba, float3(0.625, 0.25, 0.125));
+    float baseShape = Remap01(shape.r, (1.0 - lowWorley) * 0.58, 1.0);
+    float density = Remap01(baseShape * profile, 1.0 - coverage, 1.0);
+    if (erode && density > 0.0)
+    {
+        float3 detail = _DetailNoise.SampleLevel(sampler_LinearRepeat, shapePosition * 0.72, 0).rgb;
+        float detailFbm = dot(detail, float3(0.625, 0.25, 0.125));
+        float detailModifier = lerp(detailFbm, 1.0 - detailFbm, saturate(h * 4.5));
+        float erosion = detailModifier * saturate(_OceanVolCloudLayerParams.w) * 0.42;
+        density = Remap01(density, erosion, 1.0);
+        density = saturate(density * lerp(0.85, 1.25, saturate(h * 1.8)));
+    }
+    return density * max(0.0, _OceanCloudParams0.z);
+}
+
+// Bruneton/Hillaire mapping and texel centering match OceanAtmosphereLUT.compute.
+float2 TransmittanceUV(float r, float mu)
+{
+    float H = sqrt(kHorizonDistanceSq);
+    float rho = sqrt(max(0.0, (r - kPlanetRadiusKm) * (r + kPlanetRadiusKm)));
+    float dMin = kAtmosphereRadiusKm - r;
+    float projection = r * mu;
+    float d = max(0.0, sqrt(max(0.0, projection * projection
+        + (kAtmosphereRadiusKm - r) * (kAtmosphereRadiusKm + r))) - projection);
+    float2 uv = saturate(float2((d - dMin) / max(rho + H - dMin, 1e-5), rho / H));
+    return (0.5 + uv * float2(255.0, 63.0)) / float2(256.0, 64.0);
+}
+
+float3 SampleSun(float3 p)
+{
+    if (_CloudSunDirection.y < -0.08 || GroundLimit(p, _CloudSunDirection) < 1e5)
+        return 0.0;
+    float r = length(p);
+    float mu = dot(p, _CloudSunDirection) / r;
+    float3 transmittance = _CloudHasAtmosphere > 0.5
+        ? _OceanTransmittanceLut.SampleLevel(sampler_LinearClamp, TransmittanceUV(r, mu), 0).rgb : 1.0;
+    return transmittance * smoothstep(-0.08, 0.04, _CloudSunDirection.y);
+}
+
+float3 SampleSky(float3 ray)
+{
+    float daylight = smoothstep(-0.08, 0.14, _CloudSunDirection.y);
+    if (_CloudHasAtmosphere < 0.5)
+        return lerp(_OceanAtmoNightColor, lerp(_CloudHorizonFallback, _CloudZenithFallback, saturate(ray.y)), daylight);
+
+    float2 rayH = ray.xz * rsqrt(max(1e-8, dot(ray.xz, ray.xz)));
+    float2 sunH = _CloudSunDirection.xz * rsqrt(max(1e-8, dot(_CloudSunDirection.xz, _CloudSunDirection.xz)));
+    float u = acos(clamp(dot(rayH, sunH), -1.0, 1.0)) / kPi;
+    float beta = asin(clamp(ray.y, -1.0, 1.0));
+    float v = 0.5 + 0.5 * sign(beta) * sqrt(abs(beta) / (0.5 * kPi));
+    float2 uv = float2((0.5 + u * 191.0) / 192.0, clamp(v, 0.5 / 108.0, 1.0 - 0.5 / 108.0));
+    return lerp(_OceanAtmoNightColor, _OceanSkyViewLut.SampleLevel(sampler_LinearClamp, uv, 0).rgb, daylight);
+}
+
+float HenyeyGreenstein(float cosine, float g)
+{
+    float d = max(0.01, 1.0 + g * g - 2.0 * g * cosine);
+    return (1.0 - g * g) / (4.0 * kPi * d * sqrt(d));
+}
+
+float DualPhase(float cosine, float anisotropy, float scale)
+{
+    return lerp(HenyeyGreenstein(cosine, -0.25 * scale),
+        HenyeyGreenstein(cosine, anisotropy * scale), 0.70);
+}
+
+float ConeOpticalDepth(float3 p)
+{
+    float2 exit;
+    SphereRoots(p, _CloudSunDirection, CloudBottomKm() + CloudThicknessKm(), exit);
+    float stepSize = min(exit.y, CloudThicknessKm() * 2.2) / 6.0;
+    float3 refUp = abs(_CloudSunDirection.y) > 0.98 ? float3(0, 0, 1) : float3(0, 1, 0);
+    float3 right = normalize(cross(refUp, _CloudSunDirection));
+    float3 up = cross(_CloudSunDirection, right);
+    float opticalDepth = 0.0;
+    [loop]
+    for (uint i = 0u; i < 6u; ++i)
+    {
+        float t = (i + 0.5) * stepSize;
+        float angle = i * 2.39996323;
+        float3 offset = (cos(angle) * right + sin(angle) * up) * (0.075 * t);
+        opticalDepth += CloudDensity(p + t * _CloudSunDirection + offset, false) * stepSize;
+    }
+    return opticalDepth * 1.65 * _OceanVolumetricCloudWeight;
+}
+
+float CirrusOpticalDepth(float2 positionXZ, float upCosine)
+{
+    float2 uv = (positionXZ - _OceanVolCloudWindOffset.zw) * (_OceanVolCloudCirrusParams.w * 0.42);
+    float coarse = _WeatherMap.SampleLevel(sampler_LinearRepeat, uv, 0).a;
+    float2 fineUV = float2(uv.x * 0.94 - uv.y * 0.34, uv.x * 0.34 + uv.y * 0.94) * 2.35 + float2(0.17, 0.53);
+    float fine = _WeatherMap.SampleLevel(sampler_LinearRepeat, fineUV, 0).a;
+    float pattern = saturate(lerp(coarse, coarse * (0.65 + 0.70 * fine), 0.75));
+    if (_CloudUseCirrusOverride > 0.5)
+        pattern = _CirrusMap.SampleLevel(sampler_LinearRepeat, uv, 0).r;
+    return smoothstep(1.0 - saturate(_OceanVolCloudCirrusParams.x) * 1.25, 0.94, pattern)
+        * _OceanVolCloudCirrusParams.y * 0.45 * _OceanVolumetricCloudWeight
+        * min(3.5, rcp(max(0.14, upCosine)));
+}
+
+float4 TraceClouds(float3 origin, float3 ray, int maxSteps, float jitter, bool fullLighting, out float2 metadata)
+{
+    float3 radiance = 0.0;
+    float transmittance = 1.0;
+    float distanceSum = 0.0;
+    float distanceWeight = 0.0;
+    int steps = 0;
+    float ground = GroundLimit(origin, ray);
+    float cosine = dot(ray, _CloudSunDirection);
+    float3 zenith = SampleSky(float3(0.0, 1.0, 0.0));
+    float3 horizon = SampleSky(normalize(float3(ray.x, 0.001, ray.z)));
+    float3 seaBounce = horizon * float3(0.12, 0.24, 0.31);
+    float2 interval;
+    if (CloudInterval(origin, ray, ground, interval))
+    {
+        interval.y = min(interval.y, interval.x + 42.0);
+        float span = max(1e-4, interval.y - interval.x);
+        float baseStep = span / maxSteps;
+        float anisotropy = lerp(0.60, 0.82, saturate(_OceanVolCloudLayerParams.z));
+        float phase0 = DualPhase(cosine, anisotropy, 1.0);
+        float phase1 = DualPhase(cosine, anisotropy, 0.50);
+        float phase2 = DualPhase(cosine, anisotropy, 0.25);
+        float scatterGain = max(0.55, saturate(_OceanVolCloudLightParams.y));
+        float t = interval.x + baseStep * 0.65 * jitter;
+        bool inCloud = false;
+        [loop]
+        for (int i = 0; i < maxSteps && t < interval.y - 1e-5 && transmittance > 0.005; ++i)
+        {
+            float distScale = lerp(0.65, 1.55, saturate((t - interval.x) / max(1.0, span)));
+            float ds = min(baseStep * distScale, interval.y - t);
+            float sampleDistance = t;
+            float3 p = origin + ray * sampleDistance;
+            float density = CloudDensity(p, true);
+            ++steps;
+            if (density < 0.001)
+            {
+                if (!inCloud)
+                {
+                    float ahead = min(2.0 * ds, interval.y - t);
+                    if (ahead > ds && CloudDensity(origin + ray * (t + ahead), false) < 0.001)
+                        ds = ahead;
+                }
+                inCloud = false;
+                t += ds;
+                continue;
+            }
+            inCloud = true;
+
+            float height = saturate((length(p) - kPlanetRadiusKm - CloudBottomKm()) / CloudThicknessKm());
+            float sigma = density * 1.85 * _OceanVolumetricCloudWeight;
+            float3 sun = SampleSun(p);
+            float tau = 0.0;
+            if (any(sun > 0.0))
+            {
+                if (fullLighting)
+                    tau = ConeOpticalDepth(p);
+                else
+                    tau = density * (1.0 - height) * CloudThicknessKm() * 1.8;
+            }
+            float scattering = phase0 * exp(-tau)
+                + scatterGain * phase1 * exp(-0.45 * tau)
+                + scatterGain * scatterGain * phase2 * exp(-0.2025 * tau);
+            float powder = lerp(1.0, 0.60 + 0.40 * (1.0 - exp(-2.0 * tau)),
+                saturate(_OceanVolCloudLightParams.x) * (1.0 - smoothstep(0.2, 1.0, cosine)));
+            float3 bottomAmbient = lerp(seaBounce, horizon * 0.55, 0.50);
+            float3 topAmbient = lerp(zenith, horizon, 0.32) * 1.15;
+            float3 ambient = lerp(bottomAmbient, topAmbient, 0.25 + 0.75 * height) * lerp(0.58, 1.0, height);
+            float3 light = ambient + sun * (11.5 * scattering * powder);
+            float segmentT = exp(-sigma * ds);
+            // The source is sigma * light, so the analytic integral reduces to light * (1 - segmentT).
+            float contribution = transmittance * (1.0 - segmentT);
+            radiance += contribution * light;
+            distanceSum += contribution * sampleDistance;
+            distanceWeight += contribution;
+            transmittance *= segmentT;
+            t += ds;
+        }
+    }
+
+    float2 cirrus;
+    if (_OceanVolCloudCirrusParams.x > 0.0 && _OceanVolCloudCirrusParams.y > 0.0
+        && SphereRoots(origin, ray, max(3.0, _OceanVolCloudCirrusParams.z * 0.001), cirrus))
+    {
+        float distance = cirrus.x > 0.0 ? cirrus.x : cirrus.y;
+        if (distance > 0.0 && distance < ground)
+        {
+            float3 p = origin + ray * distance;
+            float cirrusT = exp(-CirrusOpticalDepth(p.xz * 1000.0, abs(dot(normalize(p), ray))));
+            float contribution = transmittance * (1.0 - cirrusT);
+            radiance += contribution * (lerp(zenith, horizon, 0.45) * 0.72
+                + SampleSun(p) * (5.2 * DualPhase(cosine, 0.76, 1.0)));
+            distanceSum += contribution * distance;
+            distanceWeight += contribution;
+            transmittance *= cirrusT;
+        }
+    }
+
+    // Kilometres keep the average distance representable in RGHalf at the horizon.
+    float meanDistance = distanceWeight > 1e-5 ? distanceSum / distanceWeight : kNoCloudDistanceKm;
+    float haze = 1.0 - exp(-meanDistance * 0.015);
+    radiance = lerp(radiance, horizon * (1.0 - transmittance), haze);
+    float peak = max(radiance.r, max(radiance.g, radiance.b));
+    if (peak > 1.05)
+        radiance *= (1.05 + 0.35 * (1.0 - exp(-(peak - 1.05) / 0.35))) / peak;
+    metadata = float2(meanDistance, (float)steps / maxSteps);
+    return float4(max(0.0, radiance), saturate(transmittance));
+}
+
+[numthreads(8, 8, 1)]
+void CS_CloudShadow(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= 512u)) return;
+    float2 uv = (float2(id.xy) + 0.5) / 512.0;
+    if (_CloudShadowFlipY > 0.5) uv.y = 1.0 - uv.y;
+    float2 ndc = uv * 2.0 - 1.0;
+    float3 plane = _CloudShadowCenter + _CloudShadowHalfExtent * (ndc.x * _CloudShadowRight + ndc.y * _CloudShadowUp);
+    float3 origin = PlanetPosition((plane - _CloudSunDirection * _CloudShadowDepth) * 0.001);
+    float2 ground;
+    if (SphereRoots(origin, _CloudSunDirection, 0.0, ground))
+        origin += _CloudSunDirection * max(0.0, ground.y);
+
+    float transmittance = 1.0;
+    float effectiveBase = CloudBottomKm();
+    float2 interval;
+    if (_CloudSunDirection.y > 0.0 && CloudInterval(origin, _CloudSunDirection, 1e5, interval))
+    {
+        float span = min(interval.y - interval.x, CloudThicknessKm() * 2.6);
+        float ds = span / 8.0;
+        float firstHeight = -1.0;
+        float tau = 0.0;
+        [loop]
+        for (uint i = 0u; i < 8u; ++i)
+        {
+            float3 p = origin + _CloudSunDirection * (interval.x + (i + 0.5) * ds);
+            float density = CloudDensity(p, false);
+            if (firstHeight < 0.0 && density > 0.01)
+                firstHeight = length(p) - kPlanetRadiusKm;
+            tau += density * ds;
+        }
+        transmittance = lerp(1.0, exp(-tau * 1.55 * _OceanVolumetricCloudWeight),
+            smoothstep(0.0, 0.035, _CloudSunDirection.y));
+        effectiveBase = firstHeight >= 0.0 ? firstHeight : effectiveBase;
+    }
+    _CloudShadowTempOut[id.xy] = float2(saturate(transmittance), max(0.0, effectiveBase * 1000.0));
+}
+
+[numthreads(8, 8, 1)]
+void CS_BlurCloudShadow(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= 512u)) return;
+    float3 sum = 0.0;
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            float weight = (2.0 - abs((float)x)) * (2.0 - abs((float)y));
+            int2 pixel = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(511, 511));
+            float2 tap = _CloudShadowTemp.Load(int3(pixel, 0));
+            float opacity = 1.0 - tap.x;
+            sum += weight * float3(tap.x, tap.y * opacity, opacity);
+        }
+    }
+    _CloudShadowOut[id.xy] = float2(saturate(sum.x / 16.0),
+        max(0.0, sum.z > 1e-5 ? sum.y / sum.z : CloudBottomKm() * 1000.0));
+}
+
+float3 ViewRay(float2 uv)
+{
+    float2 ndc = uv * 2.0 - 1.0;
+    if (_CloudViewFlipY > 0.5) ndc.y = -ndc.y;
+    float4 position = mul(_CloudInvViewProj, float4(ndc, 0.5, 1.0));
+    return normalize(position.xyz - _CloudCameraPosition * position.w);
+}
+
+uint2 InterleaveOffset()
+{
+    uint phase = (uint)_CloudFrameIndex & 15u;
+    uint2 offset = 0u;
+    [unroll]
+    for (uint i = 0u; i < 16u; ++i)
+        if (kBayer[i] == phase) offset = uint2(i & 3u, i >> 2u);
+    return offset;
+}
+
+[numthreads(8, 8, 1)]
+void CS_RaymarchClouds(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= uint2(_CloudBufferSize.xy))) return;
+    bool dense = _CloudDeterministic > 0.5 || _CloudHistoryValid < 0.5;
+    if (!dense && any((id.xy & 3u) != InterleaveOffset()))
+    {
+        _CloudRaymarchOut[id.xy] = kClearCloud;
+        _CloudDepthStepsOut[id.xy] = float2(0.0, -1.0);
+        return;
+    }
+
+    float3 ray = ViewRay((float2(id.xy) + 0.5) * _CloudBufferSize.zw);
+    float3 position = _CloudCameraPosition * 0.001;
+    position.y = max(position.y, 0.001);
+    float ign = frac(52.9829189 * frac(dot(float2(id.xy), float2(0.06711056, 0.00583715))));
+    float jitter = dense ? ign : frac(ign + (float)((uint)_CloudFrameIndex >> 4u) * 0.61803399);
+    float2 metadata;
+    int steps = (int)lerp(64.0, 84.0, 1.0 - saturate(abs(ray.y) * 1.5));
+    _CloudRaymarchOut[id.xy] = TraceClouds(PlanetPosition(position), ray, steps, jitter, true, metadata);
+    _CloudDepthStepsOut[id.xy] = metadata;
+}
+
+float4 SampleHistorySharp(float2 uv, int2 size)
+{
+    float2 texSize = float2(size);
+    float2 samplePos = uv * texSize;
+    float2 tc1 = floor(samplePos - 0.5) + 0.5;
+    float2 f = samplePos - tc1;
+    float2 f2 = f * f;
+    float2 f3 = f2 * f;
+
+    float2 w0 = -0.5 * f3 + f2 - 0.5 * f;
+    float2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+    float2 w2 = -1.5 * f3 + 2.0 * f2 + 0.5 * f;
+    float2 w3 = 0.5 * f3 - 0.5 * f2;
+
+    float2 w12 = w1 + w2;
+    float2 offset12 = w2 / max(w12, 1e-5);
+    float2 tc0 = (tc1 - 1.0) * _CloudBufferSize.zw;
+    float2 tc3 = (tc1 + 2.0) * _CloudBufferSize.zw;
+    float2 tc12 = (tc1 + offset12) * _CloudBufferSize.zw;
+
+    float4 s0 = _CloudHistory.SampleLevel(sampler_LinearClamp, float2(tc12.x, tc0.y), 0);
+    float4 s1 = _CloudHistory.SampleLevel(sampler_LinearClamp, float2(tc0.x, tc12.y), 0);
+    float4 s2 = _CloudHistory.SampleLevel(sampler_LinearClamp, float2(tc12.x, tc12.y), 0);
+    float4 s3 = _CloudHistory.SampleLevel(sampler_LinearClamp, float2(tc3.x, tc12.y), 0);
+    float4 s4 = _CloudHistory.SampleLevel(sampler_LinearClamp, float2(tc12.x, tc3.y), 0);
+
+    float mw0 = w12.x * w0.y;
+    float mw1 = w0.x * w12.y;
+    float mw2 = w12.x * w12.y;
+    float mw3 = w3.x * w12.y;
+    float mw4 = w12.x * w3.y;
+    float weightSum = mw0 + mw1 + mw2 + mw3 + mw4;
+    float4 color = (s0 * mw0 + s1 * mw1 + s2 * mw2 + s3 * mw3 + s4 * mw4) / max(weightSum, 1e-5);
+    float4 minS = min(min(min(s0, s1), min(s2, s3)), s4);
+    float4 maxS = max(max(max(s0, s1), max(s2, s3)), s4);
+    color = clamp(color, minS, maxS);
+    return float4(max(0.0, color.rgb), saturate(color.a));
+}
+
+float4 SampleCoarseLattice(int2 pixel, int2 offset, int2 last, out float2 fallbackMeta)
+{
+    float2 grid = float2(pixel - offset) * 0.25;
+    int2 baseCell = int2(floor(grid));
+    float2 f = saturate(grid - float2(baseCell));
+    int2 p00 = clamp(offset + baseCell * 4, offset, last);
+    int2 p10 = clamp(offset + (baseCell + int2(1, 0)) * 4, offset, last);
+    int2 p01 = clamp(offset + (baseCell + int2(0, 1)) * 4, offset, last);
+    int2 p11 = clamp(offset + (baseCell + int2(1, 1)) * 4, offset, last);
+    float4 c00 = _CloudRaymarch.Load(int3(p00, 0));
+    float4 c10 = _CloudRaymarch.Load(int3(p10, 0));
+    float4 c01 = _CloudRaymarch.Load(int3(p01, 0));
+    float4 c11 = _CloudRaymarch.Load(int3(p11, 0));
+    float2 m00 = _CloudDepthSteps.Load(int3(p00, 0));
+    float2 m10 = _CloudDepthSteps.Load(int3(p10, 0));
+    float2 m01 = _CloudDepthSteps.Load(int3(p01, 0));
+    float2 m11 = _CloudDepthSteps.Load(int3(p11, 0));
+    fallbackMeta = lerp(lerp(m00, m10, f.x), lerp(m01, m11, f.x), f.y);
+    return lerp(lerp(c00, c10, f.x), lerp(c01, c11, f.x), f.y);
+}
+
+[numthreads(8, 8, 1)]
+void CS_ReprojectClouds(uint3 id : SV_DispatchThreadID)
+{
+    int2 size = int2(_CloudBufferSize.xy);
+    if (any(id.xy >= uint2(size))) return;
+    int2 pixel = int2(id.xy);
+    float2 metadata = _CloudDepthSteps.Load(int3(pixel, 0));
+    float4 current = _CloudRaymarch.Load(int3(pixel, 0));
+    if (_CloudDeterministic > 0.5 || _CloudHistoryValid < 0.5)
+    {
+        _CloudHistoryOut[id.xy] = current;
+        _CloudHistoryDepthOut[id.xy] = metadata;
+        return;
+    }
+
+    bool traced = metadata.y >= 0.0;
+    int2 offset = int2(InterleaveOffset());
+    int2 last = offset + (max(0, size - 1 - offset) & ~3);
+    float2 uv = (float2(pixel) + 0.5) * _CloudBufferSize.zw;
+    float3 ray = ViewRay(uv);
+
+    if (!traced)
+    {
+        float2 prevMetaGuess = _CloudHistoryDepth.Load(int3(pixel, 0));
+        float distGuessKm = prevMetaGuess.x > 0.01 ? prevMetaGuess.x : kNoCloudDistanceKm;
+        float3 world = _CloudCameraPosition + ray * (distGuessKm * 1000.0);
+        world.xz -= _CloudHistoryWindDeltaKm * 1000.0;
+        float4 prevClip = mul(_CloudPrevViewProj, float4(world, 1.0));
+        float2 prevUV = prevClip.xy / max(prevClip.w, 1e-5) * 0.5 + 0.5;
+        if (_CloudPrevViewFlipY > 0.5) prevUV.y = 1.0 - prevUV.y;
+        if (prevClip.w > 0.0 && all(prevUV > 0.0) && all(prevUV < 1.0))
+        {
+            float2 refinedMeta = _CloudHistoryDepth.SampleLevel(sampler_PointClamp, prevUV, 0);
+            if (refinedMeta.x > 0.01 && abs(refinedMeta.x - distGuessKm) > 0.05)
+            {
+                world = _CloudCameraPosition + ray * (refinedMeta.x * 1000.0);
+                world.xz -= _CloudHistoryWindDeltaKm * 1000.0;
+                prevClip = mul(_CloudPrevViewProj, float4(world, 1.0));
+                prevUV = prevClip.xy / max(prevClip.w, 1e-5) * 0.5 + 0.5;
+                if (_CloudPrevViewFlipY > 0.5) prevUV.y = 1.0 - prevUV.y;
+            }
+        }
+        if (prevClip.w > 0.0 && all(prevUV > 0.0) && all(prevUV < 1.0))
+        {
+            float2 prevPixel = prevUV * float2(size) - 0.5;
+            bool exact = all(abs(prevPixel - float2(pixel)) < 1e-3);
+            current = exact ? _CloudHistory.Load(int3(pixel, 0)) : SampleHistorySharp(prevUV, size);
+            metadata = exact ? prevMetaGuess : _CloudHistoryDepth.SampleLevel(sampler_PointClamp, prevUV, 0);
+        }
+        else
+        {
+            current = SampleCoarseLattice(pixel, offset, last, metadata);
+        }
+        _CloudHistoryOut[id.xy] = current;
+        _CloudHistoryDepthOut[id.xy] = metadata;
+        return;
+    }
+
+    int2 nearest = clamp(offset + int2(round(float2(pixel - offset) * 0.25)) * 4, offset, last);
+    float4 sum = 0.0;
+    float4 sumSq = 0.0;
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            int2 tap = clamp(nearest + int2(x, y) * 4, offset, last);
+            float4 sampleColor = _CloudRaymarch.Load(int3(tap, 0));
+            sum += sampleColor;
+            sumSq += sampleColor * sampleColor;
+        }
+    }
+    float3 world = _CloudCameraPosition + ray * (metadata.x * 1000.0);
+    world.xz -= _CloudHistoryWindDeltaKm * 1000.0;
+    float4 prevClip = mul(_CloudPrevViewProj, float4(world, 1.0));
+    float2 prevUV = prevClip.xy / max(prevClip.w, 1e-5) * 0.5 + 0.5;
+    if (_CloudPrevViewFlipY > 0.5) prevUV.y = 1.0 - prevUV.y;
+    if (prevClip.w > 0.0 && all(prevUV > 0.0) && all(prevUV < 1.0))
+    {
+        float2 prevPixel = prevUV * float2(size) - 0.5;
+        bool exact = all(abs(prevPixel - float2(pixel)) < 1e-3);
+        float4 history = exact ? _CloudHistory.Load(int3(pixel, 0)) : SampleHistorySharp(prevUV, size);
+        float2 historyMeta = exact ? _CloudHistoryDepth.Load(int3(pixel, 0))
+            : _CloudHistoryDepth.SampleLevel(sampler_PointClamp, prevUV, 0);
+        float4 mean = sum / 9.0;
+        float4 deviation = sqrt(max(0.0, sumSq / 9.0 - mean * mean));
+        float4 bounds = 1.5 * deviation + 0.012;
+        history = clamp(history, min(current, mean - bounds), max(current, mean + bounds));
+        float distanceFromPrevious = length(world - _CloudPrevCameraPosition) * 0.001;
+        float distanceTolerance = max(0.3, distanceFromPrevious * 0.10);
+        float sameDepth = 1.0 - smoothstep(distanceTolerance, 3.0 * distanceTolerance,
+            abs(historyMeta.x - distanceFromPrevious));
+        sameDepth = max(sameDepth, smoothstep(0.94, 1.0, min(current.a, history.a)));
+        float sameOpacity = 1.0 - smoothstep(0.18, 0.50, abs(current.a - history.a));
+        float historyWeight = _CloudHistoryWeight * sameDepth * sameOpacity * 0.65;
+        current = lerp(current, history, historyWeight);
+        metadata = lerp(metadata, historyMeta, historyWeight);
+    }
+    _CloudHistoryOut[id.xy] = current;
+    _CloudHistoryDepthOut[id.xy] = metadata;
+}
+
+float3 DecodeOceanOctahedral(float2 uv)
+{
+    float2 p = uv * 2.0 - 1.0;
+    float3 n = float3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y);
+    if (n.y < 0.0)
+        n.xz = (1.0 - abs(p.yx)) * (step(0.0, p) * 2.0 - 1.0);
+    return normalize(n);
+}
+
+[numthreads(8, 8, 1)]
+void CS_CompositeEnvMap(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= 128u)) return;
+    float2 uv = (float2(id.xy) + 0.5) / 128.0;
+    float3 baseSky = _BaseSkyEnvMap.Load(int3(id.xy, 0)).rgb;
+    float3 ray = DecodeOceanOctahedral(uv);
+    float4 clouds = kClearCloud;
+    if (ray.y >= 0.0)
+    {
+        float3 position = _CloudCameraPosition * 0.001;
+        position.y = max(0.001, _CloudEnvViewHeightKm);
+        float2 unused;
+        clouds = TraceClouds(PlanetPosition(position), ray, 14, 0.5, false, unused);
+    }
+    _SkyEnvOctaOut[id.xy] = float4(clouds.rgb + baseSky * clouds.a, 1.0);
+}

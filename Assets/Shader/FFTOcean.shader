@@ -204,12 +204,6 @@ Shader "Water/FFT Ocean"
             TEXTURE2D(_OceanPlanarReflectionTex);
             #endif
 
-            #if defined(_OCEAN_CLOUD_SHADOW)
-            TEXTURE2D(_OceanCloudShadowMap);
-            float4x4 _OceanCloudShadowMatrix;
-            float4 _OceanCloudShadowParams;
-            #endif
-
             float4 _OceanShoreDampZone;   // xy = center XZ, z = inner radius, w = outer radius
             float4 _OceanShoreDampParams; // x = min wave scale, y = foam scale, z = active
 
@@ -829,27 +823,36 @@ Shader "Water/FFT Ocean"
                 // 将反射向量抬升至地平线以上，避免陡峭波面反射出地平线以下的黑底
                 reflected.y = max(0.001, reflected.y);
                 reflected = normalize(reflected);
-                half cloudTrans;
-                half cloudDetail = saturate(1.0h - (half)envRoughnessRoot * 0.65h);
-                half3 sky = SampleLegacyAtmosphereSkyWithSun(reflected, atmosphere,
-                    sun.direction, sun.color, (half)_SunAtmosphereGlow);
-                half physWeight = GetOceanPhysicalAtmosphereWeight();
+                half3 sky;
                 UNITY_BRANCH
-                if (physWeight > 0.0001h)
+                if (_OceanSkyEnvParams.y > 0.5 && GetOceanVolumetricCloudWeight() > 0.0001h)
                 {
-                    half3 physicalSky = SampleOceanSkyEnvMap(reflected, envRoughnessRoot);
-                    if (_OceanSkyEnvParams.y < 0.5 && _OceanCloudParams0.x > 0.0001)
-                        physicalSky = EvaluateSkyClouds(positionWS, reflected, physicalSky, atmosphere,
-                            sun.direction, sun.color, cloudDetail, ResolveOceanClouds(), cloudTrans);
-                    if (_OceanCloudParams0.x > 0.0001 && physWeight < 1.0h)
+                    sky = SampleOceanSkyEnvMap(reflected, envRoughnessRoot);
+                }
+                else
+                {
+                    half cloudTrans;
+                    half cloudDetail = saturate(1.0h - (half)envRoughnessRoot * 0.65h);
+                    sky = SampleLegacyAtmosphereSkyWithSun(reflected, atmosphere,
+                        sun.direction, sun.color, (half)_SunAtmosphereGlow);
+                    half physWeight = GetOceanPhysicalAtmosphereWeight();
+                    UNITY_BRANCH
+                    if (physWeight > 0.0001h)
+                    {
+                        half3 physicalSky = SampleOceanSkyEnvMap(reflected, envRoughnessRoot);
+                        if (_OceanCloudParams0.x > 0.0001)
+                            physicalSky = EvaluateSkyClouds(positionWS, reflected, physicalSky, atmosphere,
+                                sun.direction, sun.color, cloudDetail, ResolveOceanClouds(), cloudTrans);
+                        if (_OceanCloudParams0.x > 0.0001 && physWeight < 1.0h)
+                            sky = EvaluateSkyClouds(positionWS, reflected, sky, atmosphere,
+                                sun.direction, sun.color, cloudDetail, ResolveOceanClouds(), cloudTrans);
+                        sky = lerp(sky, physicalSky, physWeight);
+                    }
+                    else if (_OceanCloudParams0.x > 0.0001)
+                    {
                         sky = EvaluateSkyClouds(positionWS, reflected, sky, atmosphere,
                             sun.direction, sun.color, cloudDetail, ResolveOceanClouds(), cloudTrans);
-                    sky = lerp(sky, physicalSky, physWeight);
-                }
-                else if (_OceanCloudParams0.x > 0.0001)
-                {
-                    sky = EvaluateSkyClouds(positionWS, reflected, sky, atmosphere,
-                        sun.direction, sun.color, cloudDetail, ResolveOceanClouds(), cloudTrans);
+                    }
                 }
                 half probeGate = smoothstep(0.0h, 0.20h, atmosphere.ambientScale);
                 half3 probe = GlossyEnvironmentReflection(reflected, positionWS, envRoughnessRoot, 1.0h, screenUV) * probeGate;
@@ -867,37 +870,11 @@ Shader "Water/FFT Ocean"
 
             half SampleCloudTransmittance(float3 positionWS, float3 sunDirection)
             {
-                half cloudTransmittance = 1.0h;
             #if defined(_OCEAN_CLOUD_SHADOW)
-                UNITY_BRANCH
-                if (_OceanCloudShadowParams.y > 0.5)
-                {
-                    // 矩阵将世界坐标投影至平台 GPU 裁剪空间，投影范围外保持全透射。
-                    float4 clip = mul(_OceanCloudShadowMatrix, float4(positionWS, 1.0));
-                    if (clip.w > 0.0)
-                    {
-                        float3 ndc = clip.xyz / clip.w;
-                        float2 uv = ndc.xy * 0.5 + 0.5;
-                        if (all(uv >= 0.0) && all(uv <= 1.0)
-                            && ndc.z >= min(UNITY_NEAR_CLIP_VALUE, UNITY_RAW_FAR_CLIP_VALUE)
-                            && ndc.z <= max(UNITY_NEAR_CLIP_VALUE, UNITY_RAW_FAR_CLIP_VALUE))
-                        {
-            #if UNITY_UV_STARTS_AT_TOP
-                            uv.y = 1.0 - uv.y;
+                return SampleOceanCloudShadowTransmittance(positionWS, sunDirection);
+            #else
+                return 1.0h;
             #endif
-                            half transmittance =
-                                SAMPLE_TEXTURE2D_LOD(_OceanCloudShadowMap, sampler_LinearClamp, uv, 0).r;
-                            cloudTransmittance = lerp(1.0h, transmittance, saturate((half)_OceanCloudShadowParams.x));
-                        }
-                    }
-                }
-                else
-                {
-                    cloudTransmittance =
-                        EvaluateProceduralCloudTransmittance(positionWS, sunDirection, ResolveOceanClouds());
-                }
-            #endif
-                return cloudTransmittance;
             }
 
             float EvaluateRoughnessSquared(float foam, float slopeVariance)

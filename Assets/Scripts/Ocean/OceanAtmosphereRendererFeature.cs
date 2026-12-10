@@ -42,6 +42,12 @@ namespace Water.Ocean
         private bool dirty = true;
 
         internal static OceanAtmosphereRendererFeature ActiveInstance { get; private set; }
+        internal RenderTexture BaseSkyEnvMap => skyEnvMap;
+        internal RenderTexture TransmittanceLut => transmittance;
+        internal RenderTexture MultiScatterLut => multiScatter;
+        internal RenderTexture SkyViewLut => skyView;
+        internal bool HasBakedLuts => hasBakedLuts;
+        internal float BakedViewHeightKm => bakedKey.HeightKm;
         internal int LutBakeCount { get; private set; }
         internal int AerialDispatchCount { get; private set; }
 

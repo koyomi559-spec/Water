@@ -139,29 +139,71 @@ Shader "Water/Coastal Surface"
                 surfaceData.occlusion = 1.0h;
                 surfaceData.emission = _EmissionColor.rgb;
                 surfaceData.alpha = 1.0h;
-                half4 color = UniversalFragmentPBR(inputData, surfaceData);
+                BRDFData brdfData;
+                InitializeBRDFData(surfaceData, brdfData);
+                BRDFData clearCoat = CreateClearCoatBRDFData(surfaceData, brdfData);
+                half4 shadowMask = CalculateShadowMask(inputData);
+                AmbientOcclusionFactor aoFactor = CreateAmbientOcclusionFactor(inputData, surfaceData);
+                Light mainLight = GetMainLight(inputData, shadowMask, aoFactor);
 
-                Light sun = GetMainLight();
+                half cloudVis = 1.0h;
                 UNITY_BRANCH
-                if (_CloudShadowStrength > 0.0001 && _OceanCloudParams0.x > 0.0001)
+                if (_CloudShadowStrength > 0.0001h && _OceanCloudParams0.x > 0.0001h)
+                    cloudVis = lerp(1.0h, SampleOceanCloudShadowTransmittance(inputData.positionWS,
+                        mainLight.direction), _CloudShadowStrength);
+                mainLight.shadowAttenuation *= cloudVis;
+                MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI);
+
+                LightingData lightingData = CreateLightingData(inputData, surfaceData);
+                lightingData.giColor = GlobalIllumination(brdfData, clearCoat, surfaceData.clearCoatMask,
+                    inputData.bakedGI, aoFactor.indirectAmbientOcclusion, inputData.positionWS,
+                    inputData.normalWS, inputData.viewDirectionWS, inputData.normalizedScreenSpaceUV);
+            #if defined(_SPECULARHIGHLIGHTS_OFF)
+                const bool specularHighlightsOff = true;
+            #else
+                const bool specularHighlightsOff = false;
+            #endif
+            #if defined(_LIGHT_LAYERS)
+                uint meshRenderingLayers = GetMeshRenderingLayer();
+                if (IsMatchingLightLayer(mainLight.layerMask, meshRenderingLayers))
+            #endif
                 {
-                    half cloudVisibility = EvaluateProceduralCloudTransmittance(input.positionWS, sun.direction,
-                        ResolveOceanClouds());
-                    half cloudOcclusion = (1.0h - cloudVisibility) * _CloudShadowStrength;
-                    UNITY_BRANCH
-                    if (cloudOcclusion > 0.0h)
-                    {
-                        // Remove only the direct sun contribution. Keep ambient and lantern emission.
-                        Light shadedSun = GetMainLight(inputData, CalculateShadowMask(inputData),
-                            CreateAmbientOcclusionFactor(inputData, surfaceData));
-                        BRDFData brdf;
-                        InitializeBRDFData(surfaceData, brdf);
-                        half3 direct = LightingPhysicallyBased(brdf, shadedSun, inputData.normalWS,
-                            inputData.viewDirectionWS);
-                        color.rgb = max(0.0h, color.rgb - direct * cloudOcclusion);
-                    }
+                    lightingData.mainLightColor = LightingPhysicallyBased(brdfData, clearCoat, mainLight,
+                        inputData.normalWS, inputData.viewDirectionWS, surfaceData.clearCoatMask, specularHighlightsOff);
                 }
 
+            #if defined(_ADDITIONAL_LIGHTS)
+                #if USE_FORWARD_PLUS
+                for (uint lightIndex = 0; lightIndex < min(URP_FP_DIRECTIONAL_LIGHTS_COUNT, MAX_VISIBLE_LIGHTS); ++lightIndex)
+                {
+                    FORWARD_PLUS_SUBTRACTIVE_LIGHT_CHECK
+                    Light light = GetAdditionalLight(lightIndex, inputData, shadowMask, aoFactor);
+                    #if defined(_LIGHT_LAYERS)
+                    if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
+                    #endif
+                        lightingData.additionalLightsColor += LightingPhysicallyBased(brdfData, clearCoat, light,
+                            inputData.normalWS, inputData.viewDirectionWS, surfaceData.clearCoatMask, specularHighlightsOff);
+                }
+                #endif
+                uint pixelLightCount = GetAdditionalLightsCount();
+                LIGHT_LOOP_BEGIN(pixelLightCount)
+                    Light light = GetAdditionalLight(lightIndex, inputData, shadowMask, aoFactor);
+                    #if defined(_LIGHT_LAYERS)
+                    if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
+                    #endif
+                        lightingData.additionalLightsColor += LightingPhysicallyBased(brdfData, clearCoat, light,
+                            inputData.normalWS, inputData.viewDirectionWS, surfaceData.clearCoatMask, specularHighlightsOff);
+                LIGHT_LOOP_END
+            #endif
+            #if defined(_ADDITIONAL_LIGHTS_VERTEX)
+                lightingData.vertexLightingColor += inputData.vertexLighting * brdfData.diffuse;
+            #endif
+                half4 color = CalculateFinalColor(lightingData, surfaceData.alpha);
+            #if REAL_IS_HALF
+                color = min(color, HALF_MAX);
+            #endif
+
+                Light sun = GetMainLight();
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
                 float distanceWS = distance(input.positionWS, GetCameraPositionWS());
                 color.rgb = EvaluateAtmosphereFogWithSun(color.rgb, distanceWS, -inputData.viewDirectionWS,

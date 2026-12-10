@@ -72,8 +72,19 @@ Shader "Water/FFT Ocean Sky"
                 }
                 // 与海面反射/远雾共用的太阳大气米氏散射
                 half cloudTransmittance;
-                half3 sky = SampleAtmosphereSkyWithSunAndClouds(_WorldSpaceCameraPos, ray, atmosphere,
-                    sun.direction, sun.color, 1.0h, 1.0h, cloudTransmittance);
+                half3 sky;
+                UNITY_BRANCH
+                if (GetOceanVolumetricCloudWeight() > 0.0001h && _OceanPlanarReflectionParams.w < 0.5
+                    && _OceanVolCloudCameraReady > 0.5)
+                {
+                    sky = SampleAtmosphereSkyWithSun(ray, atmosphere, sun.direction, sun.color, 1.0h);
+                    cloudTransmittance = 1.0h;
+                }
+                else
+                {
+                    sky = SampleAtmosphereSkyWithSunAndClouds(_WorldSpaceCameraPos, ray, atmosphere,
+                        sun.direction, sun.color, 1.0h, 1.0h, cloudTransmittance);
+                }
                 // 视线方向与太阳方向的余弦夹角（越接近 1 越正对太阳）
                 float alignment = saturate(dot(ray, sun.direction));
                 float upFade = smoothstep(-0.02, 0.06, ray.y);
