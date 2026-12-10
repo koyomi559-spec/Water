@@ -55,6 +55,12 @@ Shader "Water/FFT Ocean Sky"
             {
                 // 归一化天空视线方向
                 float3 ray = normalize(input.direction);
+                half mistTrans;
+                half3 mistInscatter;
+                EvaluateOceanSeaMistHorizon(ray, mistTrans, mistInscatter);
+                UNITY_BRANCH
+                if (OceanSeaMistDebugEnabled())
+                    return half4(EvaluateOceanSeaMistDebug(mistTrans, mistInscatter), 1.0h);
                 // 与海面共享同一天空渐变函数
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, 420.0);
                 // 读取场景主方向光（太阳方向与颜色）
@@ -111,7 +117,7 @@ Shader "Water/FFT Ocean Sky"
                         * (half)(max(0.0, _OceanAtmoFogParams.w) * physicalDisk * upFade * physicalSunUp) * diskMask;
                     sunRadiance = lerp(sunRadiance, physicalRadiance, physWeight);
                 }
-                return half4(sky + sunRadiance, 1.0);
+                return half4(ApplyOceanAerialFog(sky + sunRadiance, mistTrans, mistInscatter), 1.0h);
             }
             ENDHLSL
         }

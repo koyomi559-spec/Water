@@ -109,6 +109,9 @@ namespace Water.Ocean
                     vfx.SimulateDeterministic(targetTimeSeconds);
             }
 
+            var mistFeature = OceanSeaMistRendererFeature.ActiveInstance;
+            mistFeature?.ResetHistory();
+            mistFeature?.RequestDeterministicNextFrame(cameraOverride != null ? cameraOverride : Camera.main);
             return ready;
         }
 
@@ -116,6 +119,9 @@ namespace Water.Ocean
         public static bool ResetTemporalHistory(Camera camera)
         {
             OceanVolumetricCloudsRendererFeature.ActiveInstance?.ResetHistory();
+            var mistFeature = OceanSeaMistRendererFeature.ActiveInstance;
+            mistFeature?.ResetHistory();
+            mistFeature?.RequestDeterministicNextFrame(camera);
             if (camera == null || !camera.TryGetComponent(out UniversalAdditionalCameraData cameraData))
                 return false;
 

@@ -1,0 +1,346 @@
+#pragma kernel CS_InjectAndScatter
+#pragma kernel CS_TemporalReproject
+#pragma kernel CS_AccumulateSlices
+
+Texture2D<float4> _OceanMainDisplacementTex;
+Texture2D<float4> _OceanCoastalFieldTex;
+Texture2D<float4> _OceanTransmittanceLut;
+Texture2D<float4> _OceanCloudShadowMap;
+Texture3D<float4> _OceanSeaMistShapeNoise;
+Texture3D<float4> _OceanSeaMistDetailNoise;
+Texture3D<float4> _OceanSeaMistInjected;
+Texture3D<float4> _OceanSeaMistHistory;
+Texture3D<float4> _OceanSeaMistReprojected;
+RWTexture3D<float4> _OceanSeaMistInjectedOut;
+RWTexture3D<float4> _OceanSeaMistHistoryOut;
+RWTexture3D<float4> _OceanSeaMistIntegratedOut;
+SamplerState sampler_LinearClamp;
+SamplerState sampler_LinearRepeat;
+
+float4 _OceanMainWaveParams;        // tiling, half texel, weight, active
+float4 _OceanWetnessGlobalParams;   // sea level in x
+float4 _OceanCoastalFieldBounds;    // minimum XZ, reciprocal size XZ
+float4 _OceanCoastalFieldParams;
+float4 _OceanCoastalWaveParams;
+float4 _OceanWindDirection;         // unit XZ, speed, gust
+float _OceanSimulationTime;
+float4 _OceanSeaMistParams;         // ready, near, far, weight
+float4 _OceanSeaMistProfileParams;  // density, height falloff, extinction, shore boost
+float4 _OceanSeaMistLightingParams; // foam boost, anisotropy, halo strength
+float4 _OceanSeaMistTint;
+float4x4 _OceanSeaMistInvViewProj;
+float4x4 _OceanSeaMistPrevViewProj;
+float4 _OceanSeaMistCamPos;
+float4 _OceanSeaMistPrevCamPos;
+float4 _OceanSeaMistTemporalParams; // history valid, jitter frame, deterministic, device far Z
+float _OceanSeaMistNoiseReady;
+float _MistDebugMode;
+float4 _OceanSeaMistSunDir;
+float4 _OceanSeaMistSunColor;
+float4 _OceanSeaMistAmbient;
+float4 _OceanCloudShadowParams;
+float4x4 _OceanCloudShadowMatrix;
+float _OceanAerialCloudFlipY;
+int _OceanSeaMistLightCount;
+float4 _OceanSeaMistLightPosRange[8];  // position, inverse range squared
+float4 _OceanSeaMistLightColorType[8]; // linear intensity RGB, inverse cosine ramp (0 for point)
+float4 _OceanSeaMistLightDirSpot[8];   // direction toward light, cosine ramp bias
+
+static const uint3 kGrid = uint3(128, 72, 64);
+static const float kInvFourPi = 0.07957747155;
+
+float SliceDepth(float slice)
+{
+    float logRange = log2(_OceanSeaMistParams.z / _OceanSeaMistParams.y);
+    return _OceanSeaMistParams.y * exp2(logRange * (slice / kGrid.z));
+}
+
+float3 FroxelRay(uint2 id)
+{
+    float2 uv = (id + 0.5) / float2(kGrid.xy);
+    float4 farPoint = mul(_OceanSeaMistInvViewProj,
+        float4(uv * 2.0 - 1.0, _OceanSeaMistTemporalParams.w, 1.0));
+    return normalize(farPoint.xyz - _OceanSeaMistCamPos.xyz * farPoint.w);
+}
+
+float Hash31(float3 cell)
+{
+    cell = frac(cell * 0.1031);
+    cell += dot(cell, cell.yzx + 33.33);
+    return frac((cell.x + cell.y) * cell.z);
+}
+
+float ValueNoise(float3 p)
+{
+    float3 cell = floor(p);
+    float3 t = frac(p);
+    t = t * t * (3.0 - 2.0 * t);
+    float a = lerp(Hash31(cell), Hash31(cell + float3(1, 0, 0)), t.x);
+    float b = lerp(Hash31(cell + float3(0, 1, 0)), Hash31(cell + float3(1, 1, 0)), t.x);
+    float c = lerp(Hash31(cell + float3(0, 0, 1)), Hash31(cell + float3(1, 0, 1)), t.x);
+    float d = lerp(Hash31(cell + float3(0, 1, 1)), Hash31(cell + 1.0), t.x);
+    return lerp(lerp(a, b, t.y), lerp(c, d, t.y), t.z);
+}
+
+float MistNoise(float3 positionWS)
+{
+    float windSpeed = _OceanWindDirection.z * (1.0 + 0.2 * saturate(_OceanWindDirection.w));
+    float2 drift = _OceanWindDirection.xy * (windSpeed * _OceanSimulationTime);
+    float3 offset = float3(drift.x, 0.0, drift.y);
+    float3 shape = (positionWS - 0.65 * offset) * float3(0.022, 0.15, 0.022);
+    float3 detail = (positionWS - 1.15 * offset) * float3(0.085, 0.32, 0.085);
+    float coarse, fine;
+    [branch]
+    if (_OceanSeaMistNoiseReady > 0.5)
+    {
+        coarse = _OceanSeaMistShapeNoise.SampleLevel(sampler_LinearRepeat, shape, 0).r;
+        fine = _OceanSeaMistDetailNoise.SampleLevel(sampler_LinearRepeat, detail, 0).r;
+    }
+    else
+    {
+        coarse = ValueNoise(shape);
+        fine = ValueNoise(detail);
+    }
+    return lerp(0.12, 1.0, smoothstep(0.20, 0.78, coarse * 0.8 + fine * 0.2));
+}
+
+float MistDensity(float3 positionWS)
+{
+    float damping = 1.0;
+    float shore = 0.0;
+    [branch]
+    if (_OceanCoastalFieldParams.x > 0.5)
+    {
+        float2 uv = (positionWS.xz - _OceanCoastalFieldBounds.xy) * _OceanCoastalFieldBounds.zw;
+        float2 edge = min(uv, 1.0 - uv);
+        float domain = smoothstep(0.0, 0.08, min(edge.x, edge.y));
+        if (domain > 0.0)
+        {
+            float2 coast = _OceanCoastalFieldTex.SampleLevel(sampler_LinearClamp, uv, 0).rg;
+            float dampDepth = max(0.01, _OceanCoastalWaveParams.w);
+            float sdfDamp = smoothstep(0.0, max(24.0, dampDepth * 4.0), max(0.0, coast.y));
+            damping = lerp(1.0, lerp(0.12, 1.0, sdfDamp), domain);
+            // E01 shoaling depth and shoreline reach, with a moving crest envelope.
+            float wavelength = max(0.1, _OceanCoastalWaveParams.x);
+            float effectiveDepth = min(max(0.0, coast.x), max(0.0, coast.y) * 0.25 + 0.1);
+            float breakerDepth = max(0.05, _OceanCoastalWaveParams.z / 0.78);
+            float shoal = 1.0 - smoothstep(breakerDepth, max(1.01 * breakerDepth, dampDepth), effectiveDepth);
+            float reach = 1.0 - smoothstep(wavelength, 2.2 * wavelength, abs(coast.y));
+            float phase = (coast.y + _OceanSimulationTime * _OceanCoastalWaveParams.y) * (6.2831853 / wavelength);
+            shore = domain * shoal * reach * saturate(_OceanCoastalFieldParams.z)
+                * saturate(_OceanCoastalWaveParams.z) * lerp(0.35, 1.0, smoothstep(0.1, 0.9, cos(phase)));
+        }
+    }
+
+    float waveHeight = _OceanWetnessGlobalParams.x;
+    float foam = 0.0;
+    [branch]
+    if (_OceanMainWaveParams.w > 0.5 && _OceanMainWaveParams.x > 0.0)
+    {
+        float2 uv = positionWS.xz * _OceanMainWaveParams.x + _OceanMainWaveParams.y;
+        float4 wave = _OceanMainDisplacementTex.SampleLevel(sampler_LinearRepeat, uv, 3.0);
+        waveHeight += wave.y * _OceanMainWaveParams.z * damping;
+        foam = saturate(wave.a * _OceanMainWaveParams.z) * damping;
+    }
+    float height = positionWS.y - waveHeight;
+    float heightFalloff = height * _OceanSeaMistProfileParams.y;
+    float density = 0.0;
+    [branch]
+    if (height >= 0.0 && heightFalloff < 8.0)
+    {
+        float seaState = 1.0 + _OceanSeaMistProfileParams.w * shore + _OceanSeaMistLightingParams.x * foam;
+        float waterlineFade = smoothstep(0.0, 0.35, height);
+        density = _OceanSeaMistProfileParams.x * seaState * waterlineFade * exp(-heightFalloff)
+            * (1.0 - smoothstep(6.0, 8.0, heightFalloff)) * MistNoise(positionWS);
+    }
+    return density;
+}
+
+float HenyeyGreenstein(float alignment, float g)
+{
+    float root = rsqrt(max(1e-4, 1.0 + g * g - 2.0 * g * alignment));
+    return kInvFourPi * (1.0 - g * g) * root * root * root;
+}
+
+float3 SunTransmittance(float heightWS, float sunY)
+{
+    // E10 transmittance LUT mapping, including texel-center padding.
+    const float ground = 6360.0;
+    const float top = 6460.0;
+    const float horizon = 1132.2543884;
+    float radius = ground + clamp(heightWS * 0.001, 0.0, 100.0);
+    float rho = sqrt(max(0.0, (radius - ground) * (radius + ground)));
+    float projection = radius * sunY;
+    float minimum = top - radius;
+    float travel = sqrt(max(0.0, projection * projection + minimum * (top + radius))) - projection;
+    float2 uv = saturate(float2((travel - minimum) / max(1e-5, rho + horizon - minimum), rho / horizon));
+    return _OceanTransmittanceLut.SampleLevel(sampler_LinearClamp,
+        (0.5 + uv * float2(255.0, 63.0)) / float2(256.0, 64.0), 0).rgb;
+}
+
+float CloudTransmittance(float3 positionWS)
+{
+    float transmittance = 1.0;
+    [branch]
+    if (_OceanCloudShadowParams.y > 0.5)
+    {
+        float3 ndc = mul(_OceanCloudShadowMatrix, float4(positionWS, 1.0)).xyz;
+        float2 uv = ndc.xy * 0.5 + 0.5;
+        float2 edge = min(uv, 1.0 - uv);
+        float strength = _OceanCloudShadowParams.x * smoothstep(0.0, 0.08, min(edge.x, edge.y));
+        if (ndc.z >= 0.0 && ndc.z <= 1.0 && strength > 0.0)
+        {
+            uv.y = lerp(uv.y, 1.0 - uv.y, _OceanAerialCloudFlipY);
+            float shadow = _OceanCloudShadowMap.SampleLevel(sampler_LinearClamp, uv, 0).r;
+            transmittance = lerp(1.0, saturate(shadow), saturate(strength));
+        }
+    }
+    return transmittance;
+}
+
+float3 LocalLightScatter(float3 positionWS, float3 ray)
+{
+    float3 light = 0.0;
+    [loop]
+    for (int i = 0; i < _OceanSeaMistLightCount; ++i)
+    {
+        float3 toLight = _OceanSeaMistLightPosRange[i].xyz - positionWS;
+        float distanceSquared = dot(toLight, toLight);
+        float invDist = rsqrt(max(1e-5, distanceSquared));
+        float range = saturate(1.0 - distanceSquared * _OceanSeaMistLightPosRange[i].w);
+        float4 color = _OceanSeaMistLightColorType[i];
+        float4 spot = _OceanSeaMistLightDirSpot[i];
+        float cone = saturate(dot(toLight * invDist, spot.xyz) * color.w + spot.w);
+        float forwardBoost = lerp(0.75, 1.45, saturate(dot(ray, toLight * invDist)));
+        light += color.rgb * (range * range * cone * cone * forwardBoost / max(0.55, distanceSquared));
+    }
+    return light * _OceanSeaMistLightingParams.z;
+}
+
+float3 MistLighting(float3 positionWS, float3 ray)
+{
+    float3 incident = LocalLightScatter(positionWS, ray);
+    [branch]
+    if (_MistDebugMode < 3.5)
+    {
+        incident += _OceanSeaMistAmbient.rgb * 1.15;
+        float sunY = _OceanSeaMistSunDir.y;
+        [branch]
+        if (sunY > 0.0)
+        {
+            float alignment = dot(ray, _OceanSeaMistSunDir.xyz);
+            float phase = 0.85 * HenyeyGreenstein(alignment, _OceanSeaMistLightingParams.y)
+                + 0.15 * HenyeyGreenstein(alignment, -0.25);
+            float cloudVis = lerp(0.35, 1.0, CloudTransmittance(positionWS));
+            incident += _OceanSeaMistSunColor.rgb * SunTransmittance(positionWS.y, sunY)
+                * cloudVis * phase * smoothstep(0.0, 0.08, sunY) * 2.2;
+        }
+    }
+    return incident;
+}
+
+float4 Inject(float3 ray, float depth)
+{
+    float3 positionWS = _OceanSeaMistCamPos.xyz + ray * depth;
+    float density = MistDensity(positionWS);
+    float4 result = 0.0;
+    [branch]
+    if (density > 0.0)
+    {
+        result.a = density * _OceanSeaMistProfileParams.z;
+        [branch]
+        if (_MistDebugMode > 0.5 && _MistDebugMode < 1.5)
+            result.rgb = density.xxx;
+        else
+            result.rgb = MistLighting(positionWS, ray) * _OceanSeaMistTint.rgb * result.a;
+    }
+    return result;
+}
+
+float SegmentIntegral(float extinction, float distance)
+{
+    float tau = extinction * distance;
+    return tau < 1e-3 ? distance * (1.0 - 0.5 * tau) : (1.0 - exp(-tau)) / max(extinction, 1e-5);
+}
+
+[numthreads(8, 8, 4)]
+void CS_InjectAndScatter(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id >= kGrid))
+        return;
+    float3 ray = FroxelRay(id.xy);
+    float start = SliceDepth(id.z);
+    float end = SliceDepth(id.z + 1);
+    float halfStep = (end - start) * 0.5;
+    float subJitter = 0.5;
+    if (_OceanSeaMistTemporalParams.z < 0.5)
+    {
+        float2 sampleXY = float2(id.xy) + 5.588238 * _OceanSeaMistTemporalParams.y + 0.67 * id.z;
+        subJitter = lerp(0.25, 0.75, frac(52.9829189 * frac(dot(sampleXY, float2(0.06711056, 0.00583715)))));
+    }
+    float4 front = Inject(ray, start + subJitter * halfStep);
+    float4 back = Inject(ray, start + (1.0 + subJitter) * halfStep);
+    float4 injected = (front + back) * 0.5;
+    if (_MistDebugMode < 0.5 || _MistDebugMode > 1.5)
+    {
+        // Fold two analytic substeps into one equivalent segment for the accumulation kernel.
+        float3 radiance = front.rgb * SegmentIntegral(front.a, halfStep)
+            + exp(-front.a * halfStep) * back.rgb * SegmentIntegral(back.a, halfStep);
+        injected.rgb = radiance / SegmentIntegral(injected.a, 2.0 * halfStep);
+    }
+    _OceanSeaMistInjectedOut[id] = injected;
+}
+
+[numthreads(8, 8, 4)]
+void CS_TemporalReproject(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id >= kGrid))
+        return;
+    float4 current = _OceanSeaMistInjected.Load(int4(id, 0));
+    [branch]
+    if (_OceanSeaMistTemporalParams.x > 0.5 && _OceanSeaMistTemporalParams.z < 0.5 && current.a > 0.0)
+    {
+        float3 positionWS = _OceanSeaMistCamPos.xyz + FroxelRay(id.xy) * SliceDepth(id.z + 0.5);
+        float4 previous = mul(_OceanSeaMistPrevViewProj, float4(positionWS, 1.0));
+        if (previous.w > 1e-5)
+        {
+            float3 ndc = previous.xyz / previous.w;
+            float2 uv = ndc.xy * 0.5 + 0.5;
+            float depth = distance(positionWS, _OceanSeaMistPrevCamPos.xyz);
+            if (all(uv >= 0.0) && all(uv <= 1.0) && ndc.z >= 0.0 && ndc.z <= 1.0
+                && depth >= _OceanSeaMistParams.y && depth <= _OceanSeaMistParams.z)
+            {
+                float w = log(depth / _OceanSeaMistParams.y) / log(_OceanSeaMistParams.z / _OceanSeaMistParams.y);
+                float4 history = _OceanSeaMistHistory.SampleLevel(sampler_LinearClamp, float3(uv, w), 0);
+                float agreement = min(current.a, history.a) / max(1e-5, max(current.a, history.a));
+                current = lerp(current, history, 0.85 * agreement);
+            }
+        }
+    }
+    _OceanSeaMistHistoryOut[id] = current;
+}
+
+[numthreads(8, 8, 1)]
+void CS_AccumulateSlices(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= kGrid.xy))
+        return;
+    float3 inscatter = 0.0;
+    float3 accumDensity = 0.0;
+    float transmittance = 1.0;
+    float start = _OceanSeaMistParams.y;
+    bool densityDebug = _MistDebugMode > 0.5 && _MistDebugMode < 1.5;
+    [loop]
+    for (uint z = 0; z < kGrid.z; ++z)
+    {
+        uint3 cell = uint3(id.xy, z);
+        float4 scatter = _OceanSeaMistReprojected.Load(int4(cell, 0));
+        float end = SliceDepth(z + 1);
+        float stepLength = end - start;
+        accumDensity += scatter.rgb * (stepLength * 0.025);
+        inscatter += transmittance * scatter.rgb * SegmentIntegral(scatter.a, stepLength);
+        transmittance *= exp(-scatter.a * stepLength);
+        _OceanSeaMistIntegratedOut[cell] = float4(densityDebug ? accumDensity : inscatter, transmittance);
+        start = end;
+    }
+}

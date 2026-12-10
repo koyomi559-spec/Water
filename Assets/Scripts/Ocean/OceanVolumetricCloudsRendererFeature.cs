@@ -97,6 +97,8 @@ namespace Water.Ocean
         private readonly List<int> staleSecondaryKeys = new List<int>();
 
         internal static OceanVolumetricCloudsRendererFeature ActiveInstance { get; private set; }
+        internal RenderTexture ShapeNoise3D => shapeNoise3D;
+        internal RenderTexture DetailNoise3D => detailNoise3D;
         internal int NoiseBakeCount { get; private set; }
         internal int ShadowDispatchCount { get; private set; }
         internal int RaymarchDispatchCount { get; private set; }

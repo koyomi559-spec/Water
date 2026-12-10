@@ -1212,7 +1212,7 @@ ParticleSystem:
       serializedVersion: 2
       minMaxState: 0
       minColor: {r: 1, g: 1, b: 1, a: 1}
-      maxColor: {r: 1, g: 1, b: 1, a: 0.08}
+      maxColor: {r: 1, g: 1, b: 1, a: 0.15}
       maxGradient:
         serializedVersion: 2
         key0: {r: 1, g: 1, b: 1, a: 1}
@@ -1859,7 +1859,7 @@ ParticleSystem:
     rateOverTime:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 2
+      scalar: 7.5
       minScalar: 10
       maxCurve:
         serializedVersion: 2
@@ -2484,7 +2484,7 @@ ParticleSystem:
     x:
       serializedVersion: 2
       minMaxState: 0
-      scalar: -1.4
+      scalar: -3.4
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -2537,7 +2537,7 @@ ParticleSystem:
     y:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 0.1
+      scalar: 0.16
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -2590,7 +2590,7 @@ ParticleSystem:
     z:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 0.6
+      scalar: 1.5
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -6138,10 +6138,39 @@ MonoBehaviour:
   reefBreakSpray: {fileID: 861288920}
   crestSpindrift: {fileID: 2024910217}
   lowSeaMist: {fileID: 1062206775}
-  activeProfile: 1
+  activeProfile: 0
   reefSeed: 501
   crestSeed: 502
   mistSeed: 503
+  useVolumetricMist: 1
+  volumetricMistWeight: 1
+  crystalShallowsMist:
+    density: 0.007
+    heightFalloff: 1.15
+    extinction: 0.85
+    shoreBoost: 0.55
+    foamBoost: 0.25
+    anisotropy: 0.52
+    pointLightHalo: 1.2
+    mistTint: {r: 0.9, g: 0.96, b: 1, a: 1}
+  goldenCinematicMist:
+    density: 0.018
+    heightFalloff: 0.55
+    extinction: 1
+    shoreBoost: 1.15
+    foamBoost: 0.55
+    anisotropy: 0.72
+    pointLightHalo: 3.2
+    mistTint: {r: 1, g: 0.88, b: 0.72, a: 1}
+  nordicStormMist:
+    density: 0.036
+    heightFalloff: 0.3
+    extinction: 1.1
+    shoreBoost: 1.65
+    foamBoost: 0.9
+    anisotropy: 0.58
+    pointLightHalo: 6.5
+    mistTint: {r: 0.78, g: 0.86, b: 0.94, a: 1}
 --- !u!4 &962854144
 Transform:
   m_ObjectHideFlags: 0
@@ -6534,7 +6563,7 @@ ParticleSystem:
       serializedVersion: 2
       minMaxState: 0
       minColor: {r: 1, g: 1, b: 1, a: 1}
-      maxColor: {r: 1, g: 1, b: 1, a: 0.02}
+      maxColor: {r: 1, g: 1, b: 1, a: 0.042}
       maxGradient:
         serializedVersion: 2
         key0: {r: 1, g: 1, b: 1, a: 1}
@@ -7181,7 +7210,7 @@ ParticleSystem:
     rateOverTime:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 0.55
+      scalar: 2.2
       minScalar: 10
       maxCurve:
         serializedVersion: 2
@@ -7806,7 +7835,7 @@ ParticleSystem:
     x:
       serializedVersion: 2
       minMaxState: 0
-      scalar: -1.4
+      scalar: -3.4
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -7859,7 +7888,7 @@ ParticleSystem:
     y:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 0.1
+      scalar: 0.16
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -7912,7 +7941,7 @@ ParticleSystem:
     z:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 0.6
+      scalar: 1.5
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -11075,7 +11104,7 @@ ParticleSystemRenderer:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1062206774}
-  m_Enabled: 1
+  m_Enabled: 0
   m_CastShadows: 0
   m_ReceiveShadows: 0
   m_DynamicOccludee: 1
@@ -12081,7 +12110,7 @@ ParticleSystem:
       serializedVersion: 2
       minMaxState: 0
       minColor: {r: 1, g: 1, b: 1, a: 1}
-      maxColor: {r: 1, g: 1, b: 1, a: 0.08}
+      maxColor: {r: 1, g: 1, b: 1, a: 0.15}
       maxGradient:
         serializedVersion: 2
         key0: {r: 1, g: 1, b: 1, a: 1}
@@ -12728,7 +12757,7 @@ ParticleSystem:
     rateOverTime:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 0.7
+      scalar: 4
       minScalar: 10
       maxCurve:
         serializedVersion: 2
@@ -13353,7 +13382,7 @@ ParticleSystem:
     x:
       serializedVersion: 2
       minMaxState: 0
-      scalar: -1.4
+      scalar: -3.4
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -13406,7 +13435,7 @@ ParticleSystem:
     y:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 0.1
+      scalar: 0.16
       minScalar: 0
       maxCurve:
         serializedVersion: 2
@@ -13459,7 +13488,7 @@ ParticleSystem:
     z:
       serializedVersion: 2
       minMaxState: 0
-      scalar: 0.6
+      scalar: 1.5
       minScalar: 0
       maxCurve:
         serializedVersion: 2
