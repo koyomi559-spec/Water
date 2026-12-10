@@ -1,0 +1,276 @@
+#pragma kernel CS_InitPool
+#pragma kernel CS_PrepareStep
+#pragma kernel CS_UpdateSpray
+#pragma kernel CS_EmitSpray
+
+static const uint MaxParticles = 8192;
+static const uint EmitGridSize = 64;
+
+struct SprayParticle
+{
+    float4 posAndAge;
+    float4 velAndLife;
+    float4 sizeRotType;
+    float4 meta;
+    float4 surfaceInfo;
+};
+
+RWStructuredBuffer<SprayParticle> _SprayParticles;
+RWStructuredBuffer<uint> _SprayDeadPool;
+RWStructuredBuffer<uint> _SprayAliveList;
+RWStructuredBuffer<int> _SprayCounters; // dead count, alive count, pre-update dead count for deterministic admission
+RWBuffer<uint> _SprayIndirectArgs;
+
+Texture2D<float4> _OceanSprayDisp0, _OceanSprayDisp1, _OceanSprayDisp2;
+Texture2D<float4> _OceanCoastalFieldTex, _OceanDynamicWaveTex;
+SamplerState Spray_linear_repeat_sampler;
+SamplerState Spray_linear_clamp_sampler;
+
+float4 _SprayBandTiling, _SprayBandTexelOffset, _SprayBandWeights;
+float4 _OceanCoastalFieldBounds, _OceanCoastalFieldParams, _OceanCoastalWaveParams;
+float4 _OceanDynamicWaveBounds, _OceanDynamicWaveParams;
+float4 _OceanWindDirection; // unit XZ, speed, gust
+float4 _OceanSprayEmission; // crest rate, shore rate, crest threshold, droplet ratio
+float4 _OceanSprayAppearance; // plume size, droplet speed, backlit scatter, alpha
+float4 _OceanSprayLayerScales;
+float _OceanGpuSprayWeight;
+float4 _SprayCamera; // XZ, cull radius, sea level Y
+float4 _SprayWindow; // integer origin cell XZ, cell size, fixed step in seconds
+uint _SprayStep, _SpraySeed, _SprayDeterministic;
+
+struct SprayCoast
+{
+    float4 field;
+    float mask;
+};
+
+SprayCoast SampleCoast(float2 positionXZ)
+{
+    SprayCoast coast = (SprayCoast)0;
+    if (_OceanCoastalFieldParams.x > 0.5)
+    {
+        float2 uv = (positionXZ - _OceanCoastalFieldBounds.xy) * _OceanCoastalFieldBounds.zw;
+        float2 edge = min(uv, 1.0 - uv);
+        coast.mask = smoothstep(0.0, 0.08, min(edge.x, edge.y));
+        if (coast.mask > 0.0)
+            coast.field = _OceanCoastalFieldTex.SampleLevel(Spray_linear_clamp_sampler, uv, 0);
+    }
+    return coast;
+}
+
+float4 SampleWave(float2 positionXZ, SprayCoast coast)
+{
+    // Match the three FFT bands' texel-center phase and E01's SDF attenuation.
+    float4 wave = _OceanSprayDisp0.SampleLevel(Spray_linear_repeat_sampler,
+        positionXZ * _SprayBandTiling.x + _SprayBandTexelOffset.x, 0) * _SprayBandWeights.x;
+    wave += _OceanSprayDisp1.SampleLevel(Spray_linear_repeat_sampler,
+        positionXZ * _SprayBandTiling.y + _SprayBandTexelOffset.y, 0) * _SprayBandWeights.y;
+    wave += _OceanSprayDisp2.SampleLevel(Spray_linear_repeat_sampler,
+        positionXZ * _SprayBandTiling.z + _SprayBandTexelOffset.z, 0) * _SprayBandWeights.z;
+    float sdfDamp = smoothstep(0.0, max(24.0, _OceanCoastalWaveParams.w * 4.0), max(0.0, coast.field.g));
+    return wave * lerp(1.0, lerp(0.12, 1.0, sdfDamp), coast.mask);
+}
+
+float WakeFoam(float2 positionXZ)
+{
+    if (_OceanDynamicWaveParams.x <= 0.5)
+        return 0.0;
+
+    float2 uv = (positionXZ - _OceanDynamicWaveBounds.xy) * _OceanDynamicWaveBounds.zw;
+    float2 edge = min(uv, 1.0 - uv);
+    float mask = smoothstep(0.0, 0.08, min(edge.x, edge.y));
+    return _OceanDynamicWaveTex.SampleLevel(Spray_linear_clamp_sampler, uv, 0).a * mask
+        * max(0.0, _OceanDynamicWaveParams.w);
+}
+
+uint Hash(uint value)
+{
+    value ^= value >> 16;
+    value *= 0x7feb352du;
+    value ^= value >> 15;
+    value *= 0x846ca68bu;
+    return value ^ (value >> 16);
+}
+
+float Random01(uint seed)
+{
+    return (Hash(seed) >> 8) * (1.0 / 16777216.0);
+}
+
+float2 WindXZ()
+{
+    return _OceanWindDirection.xy * (_OceanWindDirection.z * (1.0 + 0.2 * saturate(_OceanWindDirection.w)));
+}
+
+void AppendAlive(uint slot)
+{
+    int index;
+    InterlockedAdd(_SprayCounters[1], 1, index);
+    _SprayAliveList[index] = slot;
+    InterlockedAdd(_SprayIndirectArgs[1], 1u);
+}
+
+void ResetDrawArguments()
+{
+    _SprayCounters[1] = 0;
+    _SprayIndirectArgs[0] = 6u;
+    _SprayIndirectArgs[1] = 0u;
+    _SprayIndirectArgs[2] = 0u;
+    _SprayIndirectArgs[3] = 0u;
+}
+
+[numthreads(64, 1, 1)]
+void CS_InitPool(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= MaxParticles)
+        return;
+
+    _SprayParticles[id.x] = (SprayParticle)0;
+    _SprayDeadPool[id.x] = id.x;
+    if (id.x == 0)
+    {
+        _SprayCounters[0] = MaxParticles;
+        _SprayCounters[2] = MaxParticles;
+        ResetDrawArguments();
+    }
+}
+
+[numthreads(1, 1, 1)]
+void CS_PrepareStep(uint3 id : SV_DispatchThreadID)
+{
+    _SprayCounters[2] = _SprayCounters[0];
+    ResetDrawArguments();
+}
+
+[numthreads(64, 1, 1)]
+void CS_UpdateSpray(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= MaxParticles)
+        return;
+
+    SprayParticle particle = _SprayParticles[id.x];
+    if (particle.meta.w < 0.5)
+        return;
+
+    float dt = _SprayWindow.w;
+    float2 wind = WindXZ();
+    float3 velocity = particle.velAndLife.xyz;
+    velocity += (float3(0.0, -9.81, 0.0) + particle.meta.z * (float3(wind.x, 0.0, wind.y) - velocity)) * dt;
+    particle.velAndLife.xyz = velocity;
+    particle.posAndAge += float4(velocity * dt, dt);
+    particle.sizeRotType.y += particle.sizeRotType.z * dt;
+
+    float3 pos = particle.posAndAge.xyz;
+    float2 fromCamera = pos.xz - _SprayCamera.xy;
+    bool droplet = particle.sizeRotType.w < 0.5;
+    bool expired = particle.posAndAge.w >= particle.velAndLife.w
+        || dot(fromCamera, fromCamera) > _SprayCamera.z * _SprayCamera.z
+        || (droplet ? _OceanSprayLayerScales.x : _OceanSprayLayerScales.y) <= 0.0;
+    if (!expired)
+    {
+        // Invert the horizontal displacement once to estimate the FFT rest coordinate at the particle.
+        float4 wave = SampleWave(pos.xz, SampleCoast(pos.xz));
+        float2 restXZ = pos.xz - wave.xz;
+        float waveY = _SprayCamera.w + SampleWave(restXZ, SampleCoast(restXZ)).y;
+        particle.surfaceInfo.x = waveY;
+        expired = pos.y < waveY - 0.15;
+    }
+
+    if (expired)
+    {
+        particle.meta.w = 0.0;
+        int deadIndex;
+        InterlockedAdd(_SprayCounters[0], 1, deadIndex);
+        _SprayDeadPool[deadIndex] = id.x;
+    }
+    else
+    {
+        AppendAlive(id.x);
+    }
+    _SprayParticles[id.x] = particle;
+}
+
+[numthreads(8, 8, 1)]
+void CS_EmitSpray(uint3 id : SV_DispatchThreadID)
+{
+    const uint cellCount = EmitGridSize * EmitGridSize;
+    if (any(id.xy >= EmitGridSize) || _OceanGpuSprayWeight <= 0.0 || !any(_OceanSprayLayerScales.xy > 0.0))
+        return;
+
+    // Rotate the candidate grid if a replay could fill the pool. Every admitted cell can claim a slot
+    // even if the update kernel reclaimed none, so GPU scheduling cannot pick different winners.
+    if (_SprayDeterministic != 0)
+    {
+        uint order = (id.x + id.y * EmitGridSize + Hash(_SprayStep ^ _SpraySeed)) & (cellCount - 1u);
+        if (order >= (uint)max(0, _SprayCounters[2]))
+            return;
+    }
+
+    int2 cell = (int2)_SprayWindow.xy + (int2)id.xy;
+    float2 positionXZ = (float2(cell) + 0.5) * _SprayWindow.z;
+    uint seed = Hash(asuint(cell.x) ^ Hash(asuint(cell.y)) ^ Hash(_SprayStep) ^ _SpraySeed);
+    SprayCoast coast = SampleCoast(positionXZ);
+    float4 wave = SampleWave(positionXZ, coast);
+    float crestFoam = smoothstep(_OceanSprayEmission.z, 0.55, saturate(wave.a))
+        * smoothstep(0.05, 0.45, wave.y);
+    float2 outward = -coast.field.ba;
+    float normalLengthSq = dot(outward, outward);
+    float shoreBreak = 0.0;
+    if (normalLengthSq > 1e-6)
+    {
+        outward *= rsqrt(normalLengthSq);
+        float wet = smoothstep(-0.35, 0.2, min(coast.field.r, coast.field.g));
+        float shoal = 1.0 - smoothstep(0.3, 3.8, coast.field.r);
+        float reach = 1.0 - smoothstep(0.5, 6.5, abs(coast.field.g));
+        shoreBreak = coast.mask * wet * shoal * reach * saturate(_OceanCoastalFieldParams.z);
+    }
+
+    float2 wind = WindXZ();
+    float windRate = 1.0 + 0.05 * min(25.0, length(wind));
+    float wakeFoam = WakeFoam(positionXZ);
+    float crestRate = max(crestFoam, wakeFoam) * _OceanSprayEmission.x * windRate;
+    float shoreRate = shoreBreak * _OceanSprayEmission.y;
+    float rate = crestRate + shoreRate;
+    float dropletRatio = saturate(_OceanSprayEmission.w);
+    float2 layerRates = float2(dropletRatio, 1.0 - dropletRatio) * _OceanSprayLayerScales.xy;
+    float layerRate = layerRates.x + layerRates.y;
+    float probability = 1.0 - exp(-rate * layerRate * _OceanGpuSprayWeight * _SprayWindow.w);
+    if (Random01(seed) >= probability)
+        return;
+
+    int oldDead;
+    InterlockedAdd(_SprayCounters[0], -1, oldDead);
+    if (oldDead <= 0 || oldDead > (int)MaxParticles)
+    {
+        InterlockedAdd(_SprayCounters[0], 1);
+        return;
+    }
+
+    uint slot = _SprayDeadPool[oldDead - 1];
+    bool droplet = Random01(seed + 1u) * layerRate < layerRates.x;
+    bool shore = Random01(seed + 2u) * rate < shoreRate;
+    float angle = Random01(seed + 3u) * 6.2831853;
+    float jitter = Random01(seed + 4u);
+    float speed = _OceanSprayAppearance.y * lerp(0.7, 1.3, jitter) * (droplet ? 1.0 : 0.62);
+    float2 drift = wind * (droplet ? 0.28 : 0.44);
+    float2 launchXZ = drift + float2(cos(angle), sin(angle)) * (0.28 * speed);
+    if (shore)
+    {
+        float2 tangent = float2(-outward.y, outward.x);
+        launchXZ = outward * (0.6 * speed + max(0.0, dot(drift, outward)))
+            + tangent * (dot(drift, tangent) + (jitter - 0.5) * speed * 0.5);
+    }
+
+    float waveY = _SprayCamera.w + wave.y;
+    float life = droplet ? lerp(0.45, 1.15, jitter) : lerp(0.7, 1.55, jitter);
+    float size = droplet ? lerp(0.016, 0.043, jitter) : _OceanSprayAppearance.x * lerp(0.65, 1.35, jitter);
+    float heat = saturate(max(max(crestFoam, wakeFoam), shoreBreak));
+    SprayParticle particle;
+    particle.posAndAge = float4(positionXZ.x + wave.x, waveY + (droplet ? 0.10 : 0.18), positionXZ.y + wave.z, 0.0);
+    particle.velAndLife = float4(launchXZ.x, speed * (shore ? 0.95 : 0.66), launchXZ.y, life);
+    particle.sizeRotType = float4(size, angle, (jitter - 0.5) * 2.5, droplet ? 0.0 : 1.0);
+    particle.meta = float4((float)(seed >> 8), heat, droplet ? 0.65 : 2.8, 1.0);
+    particle.surfaceInfo = float4(waveY, 0.0, 0.0, 0.0);
+    _SprayParticles[slot] = particle;
+    AppendAlive(slot);
+}

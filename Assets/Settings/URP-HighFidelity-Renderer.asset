@@ -64,6 +64,24 @@ MonoBehaviour:
   passEvent: 449
   colorMipCount: 5
   maxHiZMipCount: 8
+--- !u!114 &-2911645100647941189
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2b8165c76b270904b8dc2052177107b4, type: 3}
+  m_Name: OceanSpray
+  m_EditorClassIdentifier: 
+  m_Active: 1
+  sprayCompute: {fileID: 7200000, guid: 84acd303e20d4e444a5f0ec18876bf89, type: 3}
+  sprayShader: {fileID: 4800000, guid: 41e00b0fc2caa284dae97690328be422, type: 3}
+  sprayFlipbook: {fileID: 2800000, guid: 178f1905f24aca44e85a91a676038812, type: 3}
+  passEvent: 500
+  debugMode: 0
 --- !u!114 &-1878332245247344467
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -122,7 +140,8 @@ MonoBehaviour:
   - {fileID: 103311316901000145}
   - {fileID: -3176587855541781234}
   - {fileID: -5902919814197282325}
-  m_RendererFeatureMap: adc0de57c6d2eee5ea11cb26274cdfc4
+  - {fileID: -2911645100647941189}
+  m_RendererFeatureMap: adc0de57c6d2eee5ea11cb26274cdfc4f9d92ab20dc9b32fd173296918096f010ebd9cf82c7eead3ebf92739b49d14aebb7bdf1f35c297d7
   m_UseNativeRenderPass: 0
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   xrSystemData: {fileID: 11400000, guid: 60e1133243b97e347b653163a8c01b64, type: 2}

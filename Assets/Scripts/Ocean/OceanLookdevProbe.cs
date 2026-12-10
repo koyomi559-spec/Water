@@ -111,7 +111,12 @@ namespace Water.Ocean
 
             var mistFeature = OceanSeaMistRendererFeature.ActiveInstance;
             mistFeature?.ResetHistory();
-            mistFeature?.RequestDeterministicNextFrame(cameraOverride != null ? cameraOverride : Camera.main);
+            Camera targetCamera = cameraOverride != null ? cameraOverride : Camera.main;
+            mistFeature?.RequestDeterministicNextFrame(targetCamera);
+
+            var sprayFeature = OceanSprayRendererFeature.ActiveInstance;
+            if (sprayFeature != null && Shader.GetGlobalFloat(OceanAtmosphereVfxController.GpuSprayWeightId) > 0f)
+                sprayFeature.WarmupDeterministic(targetCamera, targetTimeSeconds, foamWarmupSteps, fixedStepSeconds);
             return ready;
         }
 

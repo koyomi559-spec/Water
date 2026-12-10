@@ -16,6 +16,20 @@ namespace Water.Ocean
         public Color mistTint;
     }
 
+    [Serializable]
+    public struct GpuSprayProfileSettings
+    {
+        [Min(0f)] public float crestEmitRate;
+        [Min(0f)] public float shoreEmitRate;
+        [Range(0f, 0.99f)] public float crestThreshold;
+        [Range(0f, 1f)] public float dropletRatio;
+        [Min(0.01f)] public float plumeSize;
+        [Min(0.01f)] public float dropletSpeed;
+        [Min(0f)] public float backlitScatter;
+        [Range(0f, 1f)] public float sprayAlpha;
+        public Color sprayTint;
+    }
+
     [ExecuteAlways]
     public sealed class OceanAtmosphereVfxController : MonoBehaviour
     {
@@ -23,6 +37,11 @@ namespace Water.Ocean
         private static readonly int MistProfileId = Shader.PropertyToID("_OceanSeaMistProfileParams");
         private static readonly int MistLightingId = Shader.PropertyToID("_OceanSeaMistLightingParams");
         private static readonly int MistTintId = Shader.PropertyToID("_OceanSeaMistTint");
+        internal static readonly int GpuSprayWeightId = Shader.PropertyToID("_OceanGpuSprayWeight");
+        internal static readonly int SprayLayerScalesId = Shader.PropertyToID("_OceanSprayLayerScales");
+        internal static readonly int SprayEmissionId = Shader.PropertyToID("_OceanSprayEmission");
+        internal static readonly int SprayAppearanceId = Shader.PropertyToID("_OceanSprayAppearance");
+        private static readonly int SprayTintId = Shader.PropertyToID("_OceanSprayTint");
 
         [SerializeField] private ParticleSystem reefBreakSpray;
         [SerializeField] private ParticleSystem crestSpindrift;
@@ -42,6 +61,41 @@ namespace Water.Ocean
 
         [SerializeField]
         private SeaMistProfileSettings nordicStormMist = GetSeaMistSettingsForProfile(BuiltInOceanProfile.NordicStorm);
+
+        [SerializeField] private bool useGpuSpray = true;
+        [SerializeField, Range(0f, 1f)] private float gpuSprayWeight = 1f;
+        [SerializeField, Range(0f, 2f)] private float layer1DropletScale = 1f;
+        [SerializeField, Range(0f, 2f)] private float layer2PlumeScale = 1f;
+        [SerializeField] private GpuSprayProfileSettings crystalShallowsSpray =
+            GetGpuSpraySettingsForProfile(BuiltInOceanProfile.CrystalShallows);
+        [SerializeField] private GpuSprayProfileSettings goldenCinematicSpray =
+            GetGpuSpraySettingsForProfile(BuiltInOceanProfile.GoldenCinematic);
+        [SerializeField] private GpuSprayProfileSettings nordicStormSpray =
+            GetGpuSpraySettingsForProfile(BuiltInOceanProfile.NordicStorm);
+
+        private bool gpuSprayActive;
+
+        public static GpuSprayProfileSettings GetGpuSpraySettingsForProfile(BuiltInOceanProfile profile) => profile switch
+        {
+            BuiltInOceanProfile.CrystalShallows => new GpuSprayProfileSettings
+            {
+                crestEmitRate = 0.35f, shoreEmitRate = 2.0f, crestThreshold = 0.05f, dropletRatio = 0.55f,
+                plumeSize = 0.85f, dropletSpeed = 4.2f, backlitScatter = 0.45f, sprayAlpha = 0.24f,
+                sprayTint = new Color(0.88f, 0.93f, 0.97f)
+            },
+            BuiltInOceanProfile.NordicStorm => new GpuSprayProfileSettings
+            {
+                crestEmitRate = 4.50f, shoreEmitRate = 12.0f, crestThreshold = 0.09f, dropletRatio = 0.75f,
+                plumeSize = 1.85f, dropletSpeed = 9.8f, backlitScatter = 1.30f, sprayAlpha = 0.54f,
+                sprayTint = new Color(1.0f, 1.0f, 1.0f)
+            },
+            _ => new GpuSprayProfileSettings
+            {
+                crestEmitRate = 1.50f, shoreEmitRate = 5.5f, crestThreshold = 0.07f, dropletRatio = 0.65f,
+                plumeSize = 1.35f, dropletSpeed = 6.6f, backlitScatter = 0.95f, sprayAlpha = 0.40f,
+                sprayTint = new Color(0.96f, 0.97f, 0.99f)
+            }
+        };
 
         public static SeaMistProfileSettings GetSeaMistSettingsForProfile(BuiltInOceanProfile profile) => profile switch
         {
@@ -75,7 +129,18 @@ namespace Water.Ocean
         private void OnValidate()
         {
             if (isActiveAndEnabled)
+            {
                 PublishSeaMist();
+                PublishGpuSpray();
+            }
+        }
+
+        private void LateUpdate()
+        {
+            // Disposing the renderer feature can clear the shared weight while this component stays enabled.
+            bool active = Shader.GetGlobalFloat(GpuSprayWeightId) > 0f;
+            if (active != gpuSprayActive)
+                SetLegacySprayVisibility(active);
         }
 
         private void OnDisable()
@@ -85,6 +150,13 @@ namespace Water.Ocean
             Shader.SetGlobalVector(MistLightingId, Vector4.zero);
             Shader.SetGlobalVector(MistTintId, Vector4.zero);
             OceanSeaMistRendererFeature.ActiveInstance?.ResetHistory();
+            Shader.SetGlobalFloat(GpuSprayWeightId, 0f);
+            Shader.SetGlobalVector(SprayLayerScalesId, Vector4.zero);
+            Shader.SetGlobalVector(SprayEmissionId, Vector4.zero);
+            Shader.SetGlobalVector(SprayAppearanceId, Vector4.zero);
+            Shader.SetGlobalVector(SprayTintId, Vector4.zero);
+            SetLegacySprayVisibility(false);
+            OceanSprayRendererFeature.ActiveInstance?.ResetPool();
         }
 
         public void ApplyProfile(BuiltInOceanProfile profile)
@@ -95,7 +167,48 @@ namespace Water.Ocean
             Configure(crestSpindrift, settings.crestRate, settings.windVelocity, settings.sprayAlpha);
             Configure(lowSeaMist, settings.mistRate, settings.windVelocity, settings.mistAlpha);
             if (isActiveAndEnabled)
+            {
                 PublishSeaMist();
+                PublishGpuSpray();
+            }
+        }
+
+        private void PublishGpuSpray()
+        {
+            GpuSprayProfileSettings settings = activeProfile switch
+            {
+                BuiltInOceanProfile.CrystalShallows => crystalShallowsSpray,
+                BuiltInOceanProfile.NordicStorm => nordicStormSpray,
+                _ => goldenCinematicSpray
+            };
+            Shader.SetGlobalVector(SprayEmissionId, new Vector4(Mathf.Max(0f, settings.crestEmitRate),
+                Mathf.Max(0f, settings.shoreEmitRate), Mathf.Clamp(settings.crestThreshold, 0f, 0.99f),
+                Mathf.Clamp01(settings.dropletRatio)));
+            Shader.SetGlobalVector(SprayAppearanceId, new Vector4(Mathf.Max(0.01f, settings.plumeSize),
+                Mathf.Max(0.01f, settings.dropletSpeed), Mathf.Max(0f, settings.backlitScatter),
+                Mathf.Clamp01(settings.sprayAlpha)));
+            Shader.SetGlobalVector(SprayTintId, (Vector4)settings.sprayTint);
+            Shader.SetGlobalVector(SprayLayerScalesId, new Vector4(Mathf.Clamp(layer1DropletScale, 0f, 2f),
+                Mathf.Clamp(layer2PlumeScale, 0f, 2f), 0f, 0f));
+
+            float weight = useGpuSpray ? Mathf.Clamp01(gpuSprayWeight) : 0f;
+            Shader.SetGlobalFloat(GpuSprayWeightId, weight);
+            if (gpuSprayActive && weight <= 0f)
+                OceanSprayRendererFeature.ActiveInstance?.ResetPool();
+            SetLegacySprayVisibility(weight > 0f);
+        }
+
+        private void SetLegacySprayVisibility(bool active)
+        {
+            gpuSprayActive = active;
+            SetLegacySprayVisibility(reefBreakSpray, gpuSprayActive);
+            SetLegacySprayVisibility(crestSpindrift, gpuSprayActive);
+        }
+
+        private static void SetLegacySprayVisibility(ParticleSystem system, bool gpuSprayActive)
+        {
+            if (system != null && system.TryGetComponent(out ParticleSystemRenderer sprayRenderer))
+                sprayRenderer.enabled = !gpuSprayActive;
         }
 
         private void PublishSeaMist()

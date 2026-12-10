@@ -20,10 +20,10 @@ RenderSettings:
   m_FogDensity: 0.01
   m_LinearFogStart: 0
   m_LinearFogEnd: 300
-  m_AmbientSkyColor: {r: 0.15778208, g: 0.39936352, b: 0.80272675, a: 1}
-  m_AmbientEquatorColor: {r: 0.6693775, g: 1.2670059, b: 1.6872476, a: 1}
-  m_AmbientGroundColor: {r: 0.09371285, g: 0.29141137, b: 0.53991926, a: 1}
-  m_AmbientIntensity: 0.82
+  m_AmbientSkyColor: {r: 0.17991154, g: 0.25866798, b: 0.4257391, a: 1}
+  m_AmbientEquatorColor: {r: 0.6574671, g: 0.6283597, b: 0.64777374, a: 1}
+  m_AmbientGroundColor: {r: 0.08626849, g: 0.13549948, b: 0.19467106, a: 1}
+  m_AmbientIntensity: 0.72
   m_AmbientMode: 1
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
   m_SkyboxMaterial: {fileID: 2100000, guid: d43cbefb8c7e40b4a257df69726120ae, type: 2}
@@ -35,7 +35,7 @@ RenderSettings:
   m_DefaultReflectionMode: 0
   m_DefaultReflectionResolution: 128
   m_ReflectionBounces: 1
-  m_ReflectionIntensity: 0.82
+  m_ReflectionIntensity: 0.72
   m_CustomReflection: {fileID: 0}
   m_Sun: {fileID: 203844588}
   m_UseRadianceAmbientProbe: 0
@@ -291,7 +291,7 @@ Light:
   serializedVersion: 10
   m_Type: 1
   m_Shape: 0
-  m_Color: {r: 0.93678933, g: 0.93877655, b: 0.9257013, a: 1}
+  m_Color: {r: 0.7112395, g: 0.3178982, b: 0.06991966, a: 1}
   m_Intensity: 2.25
   m_Range: 10
   m_SpotAngle: 30
@@ -350,7 +350,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 203844586}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.07274733, y: 0.9253875, z: -0.2917736, w: 0.23072504}
+  m_LocalRotation: {x: 0.007890111, y: 0.9886754, z: -0.056141056, w: 0.13894928}
   m_LocalPosition: {x: 0, y: 3, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -524,7 +524,7 @@ MonoBehaviour:
   - {fileID: 247083890}
   - {fileID: 247083891}
   - {fileID: 247083892}
-  bandWeights: {x: 0.72, y: 0.68, z: 0.5, w: 0.38}
+  bandWeights: {x: 1.1, y: 0.92, z: 0.72, w: 0.58}
   spectrumPreset: {fileID: 0}
   rings: 192
   sectors: 256
@@ -5753,7 +5753,7 @@ ParticleSystemRenderer:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 861288919}
-  m_Enabled: 1
+  m_Enabled: 0
   m_CastShadows: 0
   m_ReceiveShadows: 0
   m_DynamicOccludee: 1
@@ -6171,6 +6171,40 @@ MonoBehaviour:
     anisotropy: 0.58
     pointLightHalo: 6.5
     mistTint: {r: 0.78, g: 0.86, b: 0.94, a: 1}
+  useGpuSpray: 1
+  gpuSprayWeight: 1
+  layer1DropletScale: 1
+  layer2PlumeScale: 1
+  crystalShallowsSpray:
+    crestEmitRate: 0.35
+    shoreEmitRate: 2
+    crestThreshold: 0.05
+    dropletRatio: 0.55
+    plumeSize: 0.85
+    dropletSpeed: 4.2
+    backlitScatter: 0.45
+    sprayAlpha: 0.24
+    sprayTint: {r: 0.88, g: 0.93, b: 0.97, a: 1}
+  goldenCinematicSpray:
+    crestEmitRate: 1.5
+    shoreEmitRate: 5.5
+    crestThreshold: 0.07
+    dropletRatio: 0.65
+    plumeSize: 1.35
+    dropletSpeed: 6.6
+    backlitScatter: 0.95
+    sprayAlpha: 0.4
+    sprayTint: {r: 0.96, g: 0.97, b: 0.99, a: 1}
+  nordicStormSpray:
+    crestEmitRate: 4.5
+    shoreEmitRate: 12
+    crestThreshold: 0.09
+    dropletRatio: 0.75
+    plumeSize: 1.85
+    dropletSpeed: 9.8
+    backlitScatter: 1.3
+    sprayAlpha: 0.54
+    sprayTint: {r: 1, g: 1, b: 1, a: 1}
 --- !u!4 &962854144
 Transform:
   m_ObjectHideFlags: 0
@@ -11346,7 +11380,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 61adc792ad52bc445b9b69d7a89d9de4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  activeProfile: 1
+  activeProfile: 0
   sunLight: {fileID: 203844588}
   oceanSurface: {fileID: 247083889}
   goldenCinematicPreset: {fileID: 11400000, guid: c405fe1231c959e46b1408543f6589df,
@@ -16651,7 +16685,7 @@ ParticleSystemRenderer:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2024910216}
-  m_Enabled: 1
+  m_Enabled: 0
   m_CastShadows: 0
   m_ReceiveShadows: 0
   m_DynamicOccludee: 1
@@ -16841,7 +16875,7 @@ PrefabInstance:
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalPosition.y
-      value: -0.8679797
+      value: -0.92817324
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
@@ -16851,22 +16885,22 @@ PrefabInstance:
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.w
-      value: 0.9995264
+      value: 0.99979097
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.x
-      value: 0.007190292
+      value: 0.014436015
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.y
-      value: 0.029825848
+      value: 0.011691381
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.z
-      value: -0.0024059094
+      value: -0.008543715
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
@@ -16886,7 +16920,7 @@ PrefabInstance:
     - target: {fileID: 7524589032661120727, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_Intensity
-      value: 0.43761832
+      value: 1.8652282
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
