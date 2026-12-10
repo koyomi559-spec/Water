@@ -14,7 +14,6 @@ Material:
   m_ValidKeywords:
   - _OCEAN_CLOUD_SHADOW
   - _OCEAN_FOAM_DETAIL
-  - _OCEAN_PLANAR_REFLECTION
   - _OCEAN_REFRACTION
   m_InvalidKeywords:
   - _DEBUGMODE_NONE
@@ -75,16 +74,16 @@ Material:
     - _CapillaryCatsPawStrength: 0.35
     - _CapillaryDistance: 55
     - _CapillaryFoamDamp: 0.85
-    - _CapillaryNormalStrength: 0.24
+    - _CapillaryNormalStrength: 0.2
     - _CapillarySpeed: 0.45
     - _CapillaryTiling: 3.2
     - _CapillaryTroughDamp: 0.55
     - _CausticsChromaticSplit: 0.01
-    - _CausticsDepthFade: 5.2
+    - _CausticsDepthFade: 3.8
     - _CausticsDistance: 65
     - _CausticsScale: 0.65
     - _CausticsSpeed: 0.42
-    - _CausticsStrength: 1.35
+    - _CausticsStrength: 0.9
     - _ContactFoam: 0.62
     - _ContactWidth: 0.9
     - _CrestAbsorptionShift: 1.15
@@ -112,7 +111,7 @@ Material:
     - _FoamWetSpecular: 0.28
     - _FogDistance: 420
     - _LightScatter: 0.14
-    - _NormalStrength: 1.28
+    - _NormalStrength: 0.88
     - _NormalVariation: 0.45
     - _PlanarCapillaryScale: 0.4
     - _PlanarReflectionBlend: 1
@@ -132,6 +131,17 @@ Material:
     - _RefractionStrength: 0.042
     - _RefractionSunAbsorption: 0.9
     - _Roughness: 0.068
+    - _SSRBackfaceBounce: 0.85
+    - _SSRCapillaryScale: 0.4
+    - _SSRConeStretch: 1.25
+    - _SSREdgeFade: 0.08
+    - _SSRFresnelBoost: 0.55
+    - _SSRMacroNormalScale: 0.35
+    - _SSRMaxDistance: 180
+    - _SSRMaxSteps: 32
+    - _SSRRainScale: 1
+    - _SSRStrength: 1
+    - _SSRThickness: 0.65
     - _ScatterShadowFloor: 0.23
     - _ShallowScatterDepth: 2.6
     - _SkyProbeBlend: 0.32
@@ -149,7 +159,7 @@ Material:
     - _TroughAOStrength: 0.42
     - _UseCloudShadow: 1
     - _UseFoamDetail: 1
-    - _UsePlanarReflection: 1
+    - _UsePlanarReflection: 0
     - _UseRefraction: 1
     - _VarianceRoughnessStrength: 0.65
     - _ViewScatter: 0.62

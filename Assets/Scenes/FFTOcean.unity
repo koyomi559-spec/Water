@@ -717,7 +717,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 247083884}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: bfee736f641b9f941bd932ff74050449, type: 3}
   m_Name: 
@@ -736,6 +736,7 @@ MonoBehaviour:
     m_Bits: 39
   excludedRenderers:
   - {fileID: 247083888}
+  reflectionFarClip: 0
 --- !u!114 &247083894
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -11368,6 +11369,18 @@ MonoBehaviour:
     skyTint: {r: 1.06, g: 0.94, b: 0.98, a: 1}
     nightSkyColor: {r: 0.008, g: 0.014, b: 0.03, a: 1}
     sunArtisticTint: {r: 1.35, g: 1.35, b: 1.25, a: 1}
+    volumetricCloudWeight: 1
+    cloudLayerBottomAltitude: 1300
+    cloudLayerThickness: 2400
+    cloudType: 0.58
+    cloudDetailErosion: 0.42
+    cirrusCoverage: 0.38
+    cirrusDensity: 0.65
+    cirrusAltitude: 9000
+    cirrusScale: 0.00018
+    cloudPowderStrength: 0.55
+    useGlobalOceanWind: 1
+    cloudWindShear: 12
   crystalShallows:
     sunPitchDegrees: 35
     sunYawDegrees: 152
@@ -11408,6 +11421,18 @@ MonoBehaviour:
     skyTint: {r: 0.84, g: 0.98, b: 1.06, a: 1}
     nightSkyColor: {r: 0.008, g: 0.015, b: 0.032, a: 1}
     sunArtisticTint: {r: 1.02, g: 1.14, b: 1.38, a: 1}
+    volumetricCloudWeight: 1
+    cloudLayerBottomAltitude: 1600
+    cloudLayerThickness: 1800
+    cloudType: 0.42
+    cloudDetailErosion: 0.36
+    cirrusCoverage: 0.46
+    cirrusDensity: 0.58
+    cirrusAltitude: 9000
+    cirrusScale: 0.0002
+    cloudPowderStrength: 0.4
+    useGlobalOceanWind: 1
+    cloudWindShear: 10
   nordicStorm:
     sunPitchDegrees: 14
     sunYawDegrees: 162
@@ -11448,6 +11473,18 @@ MonoBehaviour:
     skyTint: {r: 0.46, g: 0.62, b: 0.84, a: 1}
     nightSkyColor: {r: 0.006, g: 0.009, b: 0.016, a: 1}
     sunArtisticTint: {r: 0.76, g: 0.94, b: 1.38, a: 1}
+    volumetricCloudWeight: 1
+    cloudLayerBottomAltitude: 950
+    cloudLayerThickness: 3200
+    cloudType: 0.85
+    cloudDetailErosion: 0.48
+    cirrusCoverage: 0.24
+    cirrusDensity: 0.55
+    cirrusAltitude: 9000
+    cirrusScale: 0.00015
+    cloudPowderStrength: 0.65
+    useGlobalOceanWind: 1
+    cloudWindShear: 15
   atmosphereVfx: {fileID: 962854143}
   buoyBeacon: {fileID: 9107343677128790806}
 --- !u!4 &1294622447

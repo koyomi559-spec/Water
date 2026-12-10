@@ -1,0 +1,111 @@
+#pragma kernel CS_BuildHiZFromDepth
+#pragma kernel CS_DownsampleHiZ
+#pragma kernel CS_BuildColorMip0
+#pragma kernel CS_DownsampleColor
+
+Texture2D<float> _CameraDepthTexture;
+Texture2D<float> _HiZSrc;
+RWTexture2D<float> _HiZDst;
+uint4 _SSRDepthSizes;
+float _SSRReversedZ;
+
+Texture2D<float4> _CameraOpaqueTexture;
+Texture2D<float4> _ColorSrc;
+RWTexture2D<float4> _ColorDst;
+SamplerState sampler_LinearClamp;
+uint4 _SSRColorSizes;
+float4 _SSRColorTexelSize;
+int _SSRSrcMip;
+
+float ReduceDepth(Texture2D<float> source, uint2 destination, int mip)
+{
+    uint2 sourceSize = _SSRDepthSizes.xy;
+    uint2 sourceEnd = sourceSize - 1u;
+    uint2 first = destination * 2u;
+    // The last cell owns an odd trailing texel. Clamp also covers the 1-texel axis.
+    uint2 last = min(first + 1u + ((sourceSize & 1u)
+        * uint2(destination + 1u == _SSRDepthSizes.zw)), sourceEnd);
+    float nearest = _SSRReversedZ > 0.5 ? 0.0 : 1.0;
+    [loop]
+    for (uint y = first.y; y <= last.y; ++y)
+    {
+        [loop]
+        for (uint x = first.x; x <= last.x; ++x)
+        {
+            float rawDepth = source.Load(int3(x, y, mip)).r;
+            nearest = _SSRReversedZ > 0.5 ? max(nearest, rawDepth) : min(nearest, rawDepth);
+        }
+    }
+    return nearest;
+}
+
+float4 KarisTap(Texture2D<float4> source, float2 uv, int mip, float spatialWeight)
+{
+    float3 color = source.SampleLevel(sampler_LinearClamp, uv, mip).rgb;
+    color = float3(isfinite(color.r) ? color.r : 0.0, isfinite(color.g) ? color.g : 0.0,
+        isfinite(color.b) ? color.b : 0.0);
+    color = clamp(color, 0.0, 65504.0);
+    float luminance = dot(color, float3(0.2126, 0.7152, 0.0722));
+    float weight = spatialWeight / (1.0 + max(0.0, luminance));
+    return float4(color * weight, weight);
+}
+
+float4 FilterColorMip0(Texture2D<float4> source, uint2 destination, int mip)
+{
+    float2 uv = (float2(destination) + 0.5) * _SSRColorTexelSize.zw;
+    float2 offset = _SSRColorTexelSize.xy * float2(0.5, 0.675);
+    float4 sum = KarisTap(source, uv, mip, 4.0)
+        + KarisTap(source, uv + offset, mip, 1.0)
+        + KarisTap(source, uv - offset, mip, 1.0)
+        + KarisTap(source, uv + float2(offset.x, -offset.y), mip, 1.0)
+        + KarisTap(source, uv + float2(-offset.x, offset.y), mip, 1.0);
+    return float4(clamp(sum.rgb / max(sum.a, 1e-6), 0.0, 65504.0), 1.0);
+}
+
+float3 LinearTap(Texture2D<float4> source, float2 uv, int mip)
+{
+    float3 color = source.SampleLevel(sampler_LinearClamp, uv, mip).rgb;
+    color = float3(isfinite(color.r) ? color.r : 0.0, isfinite(color.g) ? color.g : 0.0,
+        isfinite(color.b) ? color.b : 0.0);
+    return clamp(color, 0.0, 65504.0);
+}
+
+float4 FilterColorDownsample(Texture2D<float4> source, uint2 destination, int mip)
+{
+    float2 uv = (float2(destination) + 0.5) * _SSRColorTexelSize.zw;
+    float2 offset = _SSRColorTexelSize.xy * float2(0.75, 1.0);
+    float3 sum = LinearTap(source, uv, mip) * 4.0
+        + LinearTap(source, uv + offset, mip)
+        + LinearTap(source, uv - offset, mip)
+        + LinearTap(source, uv + float2(offset.x, -offset.y), mip)
+        + LinearTap(source, uv + float2(-offset.x, offset.y), mip);
+    return float4(clamp(sum * 0.125, 0.0, 65504.0), 1.0);
+}
+
+[numthreads(8, 8, 1)]
+void CS_BuildHiZFromDepth(uint3 id : SV_DispatchThreadID)
+{
+    if (all(id.xy < _SSRDepthSizes.zw))
+        _HiZDst[id.xy] = ReduceDepth(_CameraDepthTexture, id.xy, 0);
+}
+
+[numthreads(8, 8, 1)]
+void CS_DownsampleHiZ(uint3 id : SV_DispatchThreadID)
+{
+    if (all(id.xy < _SSRDepthSizes.zw))
+        _HiZDst[id.xy] = ReduceDepth(_HiZSrc, id.xy, _SSRSrcMip);
+}
+
+[numthreads(8, 8, 1)]
+void CS_BuildColorMip0(uint3 id : SV_DispatchThreadID)
+{
+    if (all(id.xy < _SSRColorSizes.zw))
+        _ColorDst[id.xy] = FilterColorMip0(_CameraOpaqueTexture, id.xy, 0);
+}
+
+[numthreads(8, 8, 1)]
+void CS_DownsampleColor(uint3 id : SV_DispatchThreadID)
+{
+    if (all(id.xy < _SSRColorSizes.zw))
+        _ColorDst[id.xy] = FilterColorDownsample(_ColorSrc, id.xy, _SSRSrcMip);
+}

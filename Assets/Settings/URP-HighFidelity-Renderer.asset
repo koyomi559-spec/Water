@@ -15,6 +15,23 @@ MonoBehaviour:
   m_Active: 1
   motionVectorShader: {fileID: 4800000, guid: 9201cb5a10f05bc499b802fa9f71e8ce, type: 3}
   passEvent: 500
+--- !u!114 &-3176587855541781234
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 79157ca437df21e4cb024d5f35d987b4, type: 3}
+  m_Name: OceanSSR
+  m_EditorClassIdentifier: 
+  m_Active: 1
+  pyramidCompute: {fileID: 7200000, guid: 33594b2d4b2512a498d781ff18f2c263, type: 3}
+  passEvent: 449
+  colorMipCount: 5
+  maxHiZMipCount: 8
 --- !u!114 &-1878332245247344467
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -71,6 +88,7 @@ MonoBehaviour:
   - {fileID: -4260602991430921750}
   - {fileID: 3437312001274731001}
   - {fileID: 103311316901000145}
+  - {fileID: -3176587855541781234}
   m_RendererFeatureMap: adc0de57c6d2eee5ea11cb26274cdfc4
   m_UseNativeRenderPass: 0
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}

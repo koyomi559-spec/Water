@@ -103,6 +103,18 @@ Shader "Water/FFT Ocean"
         _FoamDistance ("Foam Distance", Float) = 250                         // 波浪白沫随距离指数衰减的特征距离（米）
         _FogDistance ("Horizon Fog Distance", Float) = 420                   // 远海地平线雾化特征距离（米）
 
+        _SSRStrength ("SSR Strength", Range(0, 1)) = 1.0
+        _SSRMaxDistance ("SSR Max Distance (m)", Range(10, 400)) = 180.0
+        _SSRThickness ("SSR Depth Thickness (m)", Range(0.05, 4.0)) = 0.65
+        _SSRMaxSteps ("SSR Max Steps", Range(8, 64)) = 32
+        _SSRCapillaryScale ("SSR Capillary Normal Scale", Range(0, 1)) = 0.4
+        _SSRRainScale ("SSR Rain Normal Scale", Range(0, 1.5)) = 1.0
+        _SSREdgeFade ("SSR Screen Edge Fade", Range(0.01, 0.25)) = 0.08
+        _SSRConeStretch ("SSR Vertical Stretch", Range(0.5, 2.5)) = 1.25
+        _SSRBackfaceBounce ("Steep Backface Bounce", Range(0, 1)) = 0.85
+        _SSRMacroNormalScale ("SSR Macro Normal Scale", Range(0, 1)) = 0.35
+        _SSRFresnelBoost ("SSR Reflection Visibility", Range(0, 1)) = 0.55
+
         [Toggle(_OCEAN_PLANAR_REFLECTION)] _UsePlanarReflection ("Enable Planar Reflection", Float) = 0
         _PlanarReflectionTex ("Planar Reflection Texture", 2D) = "black" {}
         _PlanarReflectionBlend ("Planar Reflection Blend", Range(0, 1)) = 1.0
@@ -165,9 +177,7 @@ Shader "Water/FFT Ocean"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/GlobalSamplers.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
-            #if defined(_OCEAN_REFRACTION)
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
-            #endif
             #include "FFTOceanAtmosphere.hlsl"
             #include "FFTOceanCoastalField.hlsl"
             #include "FFTOceanRain.hlsl"
@@ -203,6 +213,13 @@ Shader "Water/FFT Ocean"
             #if defined(_OCEAN_PLANAR_REFLECTION)
             TEXTURE2D(_OceanPlanarReflectionTex);
             #endif
+
+            TEXTURE2D(_OceanHiZDepthTex);
+            TEXTURE2D(_OceanSSRColorTex);
+            float4 _OceanSSRParams; // x = active, y = max Hi-Z texture mip, z = max color mip, w = half height
+            float4 _OceanSSRHiZSize; // xy = half size, zw = reciprocal half size
+            float4 _OceanSSRFullSize; // xy = full size, zw = reciprocal full size
+            float _OceanLocalProbeWeight;
 
             float4 _OceanShoreDampZone;   // xy = center XZ, z = inner radius, w = outer radius
             float4 _OceanShoreDampParams; // x = min wave scale, y = foam scale, z = active
@@ -249,7 +266,12 @@ Shader "Water/FFT Ocean"
                 float _WaveSelfShadowStrength, _WaveSelfShadowSoftness;
                 float _FoamChurnStrength, _FoamLaceStrength, _FoamSlopeWarp;
                 float _FoamReliefStrength, _FoamBacklightWarmth, _FoamWetSpecular;
+                float _SSRStrength, _SSRMaxDistance, _SSRThickness, _SSRMaxSteps;
+                float _SSRCapillaryScale, _SSRRainScale, _SSREdgeFade, _SSRConeStretch, _SSRBackfaceBounce;
+                float _SSRMacroNormalScale, _SSRFresnelBoost;
             CBUFFER_END
+
+            #include "FFTOceanSSR.hlsl"
 
             // ==================== 语义化渲染常量（按来源与可调性分类） ====================
 
@@ -793,12 +815,10 @@ Shader "Water/FFT Ocean"
                     float3 reflected = reflect(-view, normal);
                     float3 flatReflected = reflect(-view, float3(0.0, 1.0, 0.0));
                     float3 deltaReflected = reflected - flatReflected;
+                    float3 mirroredDelta = float3(deltaReflected.x, -deltaReflected.y, deltaReflected.z);
                     float2 planarOffset = float2(
-                        dot(deltaReflected, UNITY_MATRIX_V[0].xyz),
-                        dot(deltaReflected, UNITY_MATRIX_V[1].xyz));
-            #if !UNITY_UV_STARTS_AT_TOP
-                    planarOffset.y = -planarOffset.y;
-            #endif
+                        dot(mirroredDelta, UNITY_MATRIX_V[0].xyz),
+                        dot(mirroredDelta, UNITY_MATRIX_V[1].xyz));
                     float2 uvDelta = clamp(planarOffset * _PlanarReflectionDistortion, -0.15, 0.15);
                     float2 rawPlanarUV = screenUV + uvDelta;
                     float edgeMargin = max(0.01, _PlanarReflectionEdgeFade);
@@ -814,14 +834,30 @@ Shader "Water/FFT Ocean"
                 return result;
             }
 
-            // 计算水面环境反射：将程序化天空渐变（含太阳大气散射）与 URP 反射探针（GlossyEnvironmentReflection）融合。
-            half3 EvaluateOceanReflection(float3 normal, float3 planarNormal, float3 view, float3 positionWS,
+            float EvaluateOceanBackfaceBounce(float3 rawReflected)
+            {
+                return smoothstep(0.02, -0.22, rawReflected.y) * saturate(_SSRBackfaceBounce);
+            }
+
+            half3 EvaluateOceanDeepBounce(half3 macroAmbientSH, OceanAtmosphere atmosphere,
+                Light sun, float sunUp, float directSunVis)
+            {
+                return (half3)(_ScatterColor.rgb
+                    * (macroAmbientSH * (_AmbientScatter * atmosphere.ambientScale)
+                        + sun.color * (_ViewScatter * 0.18 + _LightScatter * 0.12) * sunUp
+                        * lerp(_ScatterShadowFloor, 1.0, directSunVis)));
+            }
+
+            half3 EvaluateOceanReflection(float3 normal, float3 planarNormal, float3 ssrNormal,
+                float3 view, float3 positionWS, float distanceWS,
                 float2 screenUV, float troughSkyAO, half3 deepBounceColor,
+                out float ssrConfidence,
                 float envRoughness, float envRoughnessRoot, OceanAtmosphere atmosphere, Light sun)
             {
-                float3 reflected = reflect(-view, normal);
-                // 将反射向量抬升至地平线以上，避免陡峭波面反射出地平线以下的黑底
-                reflected.y = max(0.001, reflected.y);
+                float3 rawReflected = reflect(-view, normal);
+                float backfaceBounce = EvaluateOceanBackfaceBounce(rawReflected);
+                float3 reflected = rawReflected;
+                reflected.y = max(0.001, rawReflected.y);
                 reflected = normalize(reflected);
                 half3 sky;
                 UNITY_BRANCH
@@ -854,12 +890,25 @@ Shader "Water/FFT Ocean"
                             sun.direction, sun.color, cloudDetail, ResolveOceanClouds(), cloudTrans);
                     }
                 }
+                half probeEnvMask = (_OceanSkyEnvParams.x > 0.5) ? saturate((half)_OceanLocalProbeWeight) : 1.0h;
                 half probeGate = smoothstep(0.0h, 0.20h, atmosphere.ambientScale);
-                half3 probe = GlossyEnvironmentReflection(reflected, positionWS, envRoughnessRoot, 1.0h, screenUV) * probeGate;
-                half3 reflection = lerp(sky, probe, saturate((half)_SkyProbeBlend));
+                probeGate *= probeEnvMask;
+                half3 reflection = sky;
+                UNITY_BRANCH
+                if (probeEnvMask > 0.0h)
+                {
+                    half3 probe = GlossyEnvironmentReflection(reflected, positionWS, envRoughnessRoot, 1.0h, screenUV) *
+                        probeGate;
+                    reflection = lerp(sky, probe, saturate((half)_SkyProbeBlend) * probeEnvMask);
+                }
                 float grazingWeight = (1.0 - saturate(reflected.y)) * (1.0 - saturate(reflected.y));
                 float skyOcclusion = lerp(1.0, troughSkyAO, grazingWeight);
+                skyOcclusion *= 1.0 - backfaceBounce * 0.75;
                 reflection = lerp(deepBounceColor, reflection, (half)skyOcclusion);
+                OceanSSRResult ssr = EvaluateOceanSSR(positionWS, view, ssrNormal, envRoughness, distanceWS);
+                ssrConfidence = ssr.confidence;
+                half ssrProtection = lerp(1.0h, (half)troughSkyAO, (half)(grazingWeight * 0.25));
+                reflection = lerp(reflection, ssr.color * ssrProtection, (half)ssr.confidence);
             #if defined(_OCEAN_PLANAR_REFLECTION)
                 half4 planar = SamplePlanarReflection(planarNormal, view, screenUV, envRoughness);
                 half planarProtection = lerp(1.0h, (half)troughSkyAO, (half)(grazingWeight * 0.25));
@@ -993,7 +1042,7 @@ Shader "Water/FFT Ocean"
             // 综合计算单像素的受光水体颜色与白沫合成：
             // 组合 (1 - F) * 水下颜色 + F * 环境反射 + 双瓣 GGX 太阳高光，最后叠受光泡沫。
             float3 EvaluateLitWater(Varyings input, float2 screenUV, float3 normal, float3 normalDx, float3 normalDy,
-                float3 planarNormal, float3 macroNormal, OceanFoamLayers foamLayers, float3 foamNormal,
+                float3 planarNormal, float3 macroNormal, float3 ssrNormal, OceanFoamLayers foamLayers, float3 foamNormal,
                 float3 view, float foam, float rainSplashCrown, float distanceWS,
             #if defined(_OCEAN_REFRACTION)
                 float3 refractedColor, half3 transmittance, half3 causticsRGB,
@@ -1054,12 +1103,11 @@ Shader "Water/FFT Ocean"
                         * (Luminance(sun.color) * directVisibility * lerp(0.25, 1.0, waveSunShadow));
                 return directSpecular;
             #else
-                half3 deepBounceColor = (half3)(_ScatterColor.rgb
-                    * (macroAmbientSH * (_AmbientScatter * atmosphere.ambientScale)
-                        + sun.color * (_ViewScatter * 0.18 + _LightScatter * 0.12) * sunUp
-                        * lerp(_ScatterShadowFloor, 1.0, directSunVis)));
-                float3 environment = EvaluateOceanReflection(normal, planarNormal, view, input.positionWS, screenUV,
-                    troughSkyAO, deepBounceColor, envRoughness, envRoughnessRoot, atmosphere, sun);
+                half3 deepBounceColor = EvaluateOceanDeepBounce(macroAmbientSH, atmosphere, sun, sunUp, directSunVis);
+                float ssrConfidence;
+                float3 environment = EvaluateOceanReflection(normal, planarNormal, ssrNormal, view, input.positionWS,
+                    distanceWS, screenUV, troughSkyAO, deepBounceColor, ssrConfidence,
+                    envRoughness, envRoughnessRoot, atmosphere, sun);
 
             #if defined(_OCEAN_REFRACTION)
                 float3 shallowLighting = sun.color * sunUp * lerp(_ScatterShadowFloor, 1.0, directSunVis)
@@ -1088,6 +1136,11 @@ Shader "Water/FFT Ocean"
                 float3 aeratedUnderwater = lerp(underwater, _SubsurfaceFoamColor.rgb * (churnDirect + foamAmbient),
                     foamLayers.churnMask);
                 float surfaceFoamMask = max(foamLayers.capMask, foamLayers.laceMask);
+                float ssrViewCos = max(saturate(dot(ssrNormal, view)), 0.001);
+                float ssrSchlick = kWaterF0 + (1.0 - kWaterF0) * pow(1.0 - ssrViewCos, 5.0);
+                float ssrFresnelTarget = ssrSchlick * lerp(1.0, 0.55, envRoughness);
+                fresnel = lerp(fresnel, max(fresnel, ssrFresnelTarget),
+                    ssrConfidence * saturate(_SSRFresnelBoost));
                 float3 water = (1.0 - fresnel) * aeratedUnderwater + fresnel * environment
                     + directSpecular * (1.0 - surfaceFoamMask * 0.85);
 
@@ -1224,6 +1277,9 @@ Shader "Water/FFT Ocean"
                 float3 normalDy = ddy(normal);
                 float2 planarSlope = macroSlope + capillary.slope * _PlanarCapillaryScale + rain.slope * _RainPlanarScale;
                 float3 planarNormal = normalize(float3(-planarSlope.x, 1.0, -planarSlope.y));
+                float2 ssrSlope = macroSlope * _SSRMacroNormalScale + capillary.slope * _SSRCapillaryScale
+                    + rain.slope * _SSRRainScale;
+                float3 ssrNormal = normalize(float3(-ssrSlope.x, 1.0, -ssrSlope.y));
             #if defined(_OCEAN_REFRACTION) || defined(_DEBUG_MODE_REFRACTIONDEPTH)
                 bool rawValidDepth = (depthGap > 0.002) && (sceneDepth < 0.999 * _ProjectionParams.z);
             #endif
@@ -1468,6 +1524,34 @@ Shader "Water/FFT Ocean"
             #endif
                 }
 
+                UNITY_BRANCH
+                if (_DebugSubMode >= 1.5 && _DebugSubMode < 2.5)
+                {
+                    float envRoughness = sqrt(EvaluateRoughnessSquared(finalFoam, surface.slopeVariance));
+                    OceanSSRResult ssr = EvaluateOceanSSR(input.positionWS, view, ssrNormal, envRoughness, distanceWS);
+                    float backfaceBounce = EvaluateOceanBackfaceBounce(reflect(-view, normal));
+                    return half4(ssr.confidence, saturate(ssr.colorMip / max(1.0, _OceanSSRParams.z)), backfaceBounce, 1.0);
+                }
+
+                UNITY_BRANCH
+                if (_DebugSubMode >= 2.5 && _DebugSubMode < 3.5)
+                {
+                    float envRoughness = sqrt(EvaluateRoughnessSquared(finalFoam, surface.slopeVariance));
+                    OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
+                    Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
+                    float directSunVis = sun.shadowAttenuation * sun.distanceAttenuation
+                        * SampleCloudTransmittance(input.positionWS, sun.direction) * saturate(input.waveMetrics.z);
+                    float sunUp = smoothstep(-0.02, 0.14, sun.direction.y);
+                    half3 deepBounceColor = EvaluateOceanDeepBounce(SampleSH(half3(macroNormal)),
+                        atmosphere, sun, sunUp, directSunVis);
+                    float troughSkyAO = EvaluateTroughAO(input.waveMetrics.x, input.waveMetrics.w, macroNormal, finalFoam);
+                    float unusedSsrConfidence;
+                    half3 environment = EvaluateOceanReflection(normal, planarNormal, ssrNormal, view, input.positionWS,
+                        distanceWS, screenUV, troughSkyAO, deepBounceColor, unusedSsrConfidence,
+                        envRoughness, sqrt(envRoughness), atmosphere, sun);
+                    return half4(environment, 1.0);
+                }
+
                 float detailFade = exp(-distanceWS / max(1.0, _DetailDistance));
                 float2 fadeRange = kDisplacementFadeRange * _ProjectionParams.z;
                 float displacementFade = 1.0 - smoothstep(fadeRange.x, fadeRange.y,
@@ -1510,7 +1594,7 @@ Shader "Water/FFT Ocean"
                 }
             #endif
                 float3 water = EvaluateLitWater(input, screenUV, normal, normalDx, normalDy, planarNormal, macroNormal,
-                    foamLayers, foamNormal, view, foamLayers.finalFoam, rain.splashCrown, distanceWS,
+                    ssrNormal, foamLayers, foamNormal, view, foamLayers.finalFoam, rain.splashCrown, distanceWS,
             #if defined(_OCEAN_REFRACTION)
                     refractedColor, transmittance, causticsRGB, sunTransmittance, verticalDepth, shallowMask, causticsWeight,
             #endif

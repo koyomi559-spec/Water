@@ -53,11 +53,14 @@ namespace Water.Editor
                 "_PlanarReflectionBlend", "_PlanarReflectionDistortion", "_PlanarReflectionRoughnessFade",
                 "_PlanarReflectionEdgeFade", "_PlanarCapillaryScale", UseCloudShadowProperty, "_RainRippleStrength",
                 "_RainRippleScale", "_RainRippleSpeed", "_RainRippleDistance", "_RainSplashStrength", "_RainPlanarScale" }),
+            ("Screen-Space Reflections (SSR)", new[] { "_SSRStrength", "_SSRMaxDistance", "_SSRThickness",
+                "_SSRMaxSteps", "_SSRMacroNormalScale", "_SSRFresnelBoost", "_SSRCapillaryScale",
+                "_SSRRainScale", "_SSREdgeFade", "_SSRConeStretch", "_SSRBackfaceBounce" }),
             ("Debug & Diagnostics", new[] { DebugModeProperty })
         };
         private static readonly HashSet<string> GroupedProperties = new HashSet<string>(
             Groups.SelectMany(group => group.Properties));
-        private static readonly bool[] GroupExpanded = { true, true, true, true, true, true, false, true };
+        private static readonly bool[] GroupExpanded = { true, true, true, true, true, true, false, true, true };
         private static bool additionalExpanded = true;
         private static bool advancedExpanded;
 
@@ -93,7 +96,9 @@ namespace Water.Editor
             ("DualPassTrans", 6, 2),
             ("RefractGuardMask", 6, 3),
             ("CausticsRawSplat", 6, 4),
-            ("AerialFogTrans", 7, 4)
+            ("AerialFogTrans", 7, 4),
+            ("SSRHitAndMip", 7, 2),
+            ("ReflectionSources", 7, 3)
         };
 
         private static readonly string[] DebugViewLabels = DebugModeLabels

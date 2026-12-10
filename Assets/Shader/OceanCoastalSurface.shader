@@ -206,8 +206,12 @@ Shader "Water/Coastal Surface"
                 Light sun = GetMainLight();
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
                 float distanceWS = distance(input.positionWS, GetCameraPositionWS());
-                color.rgb = EvaluateAtmosphereFogWithSun(color.rgb, distanceWS, -inputData.viewDirectionWS,
-                    atmosphere, sun.direction, sun.color, _SunAtmosphereGlow);
+                UNITY_BRANCH
+                if (_OceanPlanarReflectionParams.w < 0.5)
+                {
+                    color.rgb = EvaluateAtmosphereFogWithSun(color.rgb, distanceWS, -inputData.viewDirectionWS,
+                        atmosphere, sun.direction, sun.color, _SunAtmosphereGlow);
+                }
                 return color;
             }
             ENDHLSL

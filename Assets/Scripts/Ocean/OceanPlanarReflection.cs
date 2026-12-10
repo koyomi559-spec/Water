@@ -24,6 +24,7 @@ namespace Water.Ocean
         [SerializeField] private bool renderInSceneView = true;
         [SerializeField] private LayerMask reflectionMask = ~(1 << 4);
         [SerializeField] private Renderer[] excludedRenderers;
+        [SerializeField, Min(0f)] private float reflectionFarClip = 0f;
 
         private readonly Dictionary<int, RenderTexture> reflectionTextures = new Dictionary<int, RenderTexture>();
         private readonly List<Renderer> temporarilyHiddenRenderers = new List<Renderer>();
@@ -261,7 +262,8 @@ namespace Water.Ocean
             reflectionCamera.targetTexture = target;
             reflectionCamera.aspect = sourceCamera.aspect;
             reflectionCamera.nearClipPlane = sourceCamera.nearClipPlane;
-            reflectionCamera.farClipPlane = sourceCamera.farClipPlane;
+            reflectionCamera.farClipPlane = reflectionFarClip > 0f
+                ? Mathf.Min(sourceCamera.farClipPlane, reflectionFarClip) : sourceCamera.farClipPlane;
             reflectionCamera.clearFlags = sourceCamera.clearFlags;
             reflectionCamera.backgroundColor = sourceCamera.backgroundColor;
             reflectionCamera.usePhysicalProperties = sourceCamera.usePhysicalProperties;

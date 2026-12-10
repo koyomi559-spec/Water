@@ -97,6 +97,7 @@ Shader "Water/FFT Ocean Sky"
                 half diskMask = (t2 * t2) * (half)smoothstep(0.35, 0.85, (float)t);
                 diskMask *= (half)(1.0 - saturate(_OceanPlanarReflectionParams.w));
                 half coronaMask = (half)pow(max((float)t, 1e-4), 1.4);
+                coronaMask *= (half)(1.0 - saturate(_OceanPlanarReflectionParams.w));
                 half3 sunRadiance = sun.color * (((half)innerCorona * coronaMask
                     + (half)(diskCore * 2.4) * diskMask) * (half)upFade * sunUp);
                 half physWeight = GetOceanPhysicalAtmosphereWeight();
