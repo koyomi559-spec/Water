@@ -16867,40 +16867,45 @@ PrefabInstance:
       propertyPath: oceanSurface
       value: 
       objectReference: {fileID: 247083889}
+    - target: {fileID: 4944574040065751219, guid: 1df853714deb5f94aa4139927e287ed5,
+        type: 3}
+      propertyPath: useGpuBuoyancy
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalPosition.x
-      value: 11
+      value: 11.680179
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalPosition.y
-      value: -0.92817324
+      value: -1.2194314
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalPosition.z
-      value: 11
+      value: 10.4305105
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.w
-      value: 0.99979097
+      value: 0.9886456
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.x
-      value: 0.014436015
+      value: 0.13051178
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.y
-      value: 0.011691381
+      value: 0.011561049
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.z
-      value: -0.008543715
+      value: 0.07357234
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}

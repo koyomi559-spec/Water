@@ -522,6 +522,21 @@ MonoBehaviour:
   maxTiltDegrees: 18
   yawDriftDegrees: 4
   responseSmoothing: 6
+  useGpuBuoyancy: 1
+  simulationMode: 0
+  buoyancyQueryShader: {fileID: 7200000, guid: 3deea6f29bd85a04692b151b25818618, type: 3}
+  gpuWaterLevelOffset: -0.2
+  gpuHeaveStrength: 0.95
+  springFrequency: 1.8
+  dampingRatio: 0.72
+  horizontalDriftScale: 0.35
+  maxHorizontalDrift: 1.2
+  localProbeOffsets: []
+  buoyancyForceScale: 2
+  linearWaterDrag: 1.4
+  quadraticWaterDrag: 0.35
+  angularWaterDrag: 1.2
+  debugDrawProbes: 0
 --- !u!114 &2252104920598578546
 MonoBehaviour:
   m_ObjectHideFlags: 0

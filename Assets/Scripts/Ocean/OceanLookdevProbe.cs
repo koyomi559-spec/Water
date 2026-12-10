@@ -96,7 +96,7 @@ namespace Water.Ocean
             foreach (var buoyancy in Object.FindObjectsOfType<OceanBuoyancy>())
             {
                 if (buoyancy.gameObject.scene == scene && buoyancy.isActiveAndEnabled)
-                    buoyancy.EvaluateAtTime(targetTimeSeconds, snapImmediately: true);
+                    buoyancy.EvaluateAtTimeWithGpuSync(targetTimeSeconds, snapImmediately: true);
             }
             foreach (var beacon in Object.FindObjectsOfType<OceanBuoyBeaconController>())
             {
