@@ -24,29 +24,29 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _BaseMap:
-        m_Texture: {fileID: 0}
+        m_Texture: {fileID: 2800000, guid: bc9ed0155e26c7747b1b35eebe65bc40, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BumpMap:
-        m_Texture: {fileID: 0}
+        m_Texture: {fileID: 2800000, guid: e2ac084e5687a8247a1717a961717644, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _MaskMap:
-        m_Texture: {fileID: 0}
+        m_Texture: {fileID: 2800000, guid: 53e7c8a6be7924a46825e85b8c5210f0, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _BumpScale: 1
+    - _BumpScale: 0.85
     - _CloudShadowStrength: 1
     - _CoastalDebugMode: 0
-    - _DetailNormalStrength: 0.03
-    - _DetailScale: 2.5
-    - _DetailStrength: 0.14
+    - _DetailNormalStrength: 0.04
+    - _DetailScale: 2
+    - _DetailStrength: 0.12
     - _FogDistance: 420
     - _IntertidalHeight: 0.85
     - _IntertidalMossStrength: 0
-    - _MaskMapBlend: 0
+    - _MaskMapBlend: 0.85
     - _Metallic: 0
     - _Porosity: 0.88
     - _PuddleStrength: 0.45
@@ -55,26 +55,26 @@ Material:
     - _RainRippleSpeed: 1
     - _RainRippleStrength: 0.75
     - _SaltEdgeStrength: 0
-    - _SlopeBlend: 0.7
-    - _Smoothness: 0.1
-    - _SplashHeight: 0.18
+    - _SlopeBlend: 0.65
+    - _Smoothness: 0.14
+    - _SplashHeight: 0.3
     - _SunAtmosphereGlow: 1
     - _SwashDryTime: 0.82
-    - _TriplanarBlend: 0
-    - _TriplanarScale: 0.35
+    - _TriplanarBlend: 0.92
+    - _TriplanarScale: 0.24
     - _WaterFilmEnvStrength: 1
-    - _WaterFilmStrength: 0.9
-    - _WetDarkening: 0.56
-    - _WetSmoothness: 0.46
+    - _WaterFilmStrength: 1
+    - _WetDarkening: 0.5
+    - _WetSmoothness: 0.82
     - _WetStreakStrength: 0.12
     - _WetnessEnabled: 1
-    - _WetnessHeight: 0.38
+    - _WetnessHeight: 0.55
     m_Colors:
-    - _BaseColor: {r: 0.71, g: 0.57, b: 0.38, a: 1}
+    - _BaseColor: {r: 0.94, g: 0.9, b: 0.81, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
     - _HorizonColor: {r: 0.39999998, g: 0.54999995, b: 0.62, a: 1}
     - _IntertidalMossColor: {r: 0.13999996, g: 0.20999995, b: 0.10999996, a: 1}
     - _SaltEdgeColor: {r: 0.78, g: 0.77, b: 0.72, a: 1}
-    - _SlopeTopColor: {r: 0.86, g: 0.73, b: 0.52, a: 1}
+    - _SlopeTopColor: {r: 0.98, g: 0.94, b: 0.86, a: 1}
     - _ZenithColor: {r: 0.06999998, g: 0.22999996, b: 0.39999998, a: 1}
   m_BuildTextureStacks: []

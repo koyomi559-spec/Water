@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 632d8920cf0cbba4eae80b3c63ec90d8, type: 3}
   m_Name: CrystalShallows
   m_EditorClassIdentifier: 
-  bandWeights: {x: 0.72, y: 0.68, z: 0.5, w: 0.38}
+  bandWeights: {x: 0.55, y: 0.52, z: 0.36, w: 0.24}
   useWindSpectrum: 1
   primaryWind:
     scale: 1
@@ -58,15 +58,15 @@ MonoBehaviour:
     foamPower: 2
     foamAdd: 0.02
     foamDecayRate: 0.075
-  foamOpacity: 0.22
-  normalStrength: 0.88
+  foamOpacity: 0.18
+  normalStrength: 0.75
   rainRippleStrength: 0
-  fogDistance: 400
-  capillaryNormalStrength: 0.2
-  troughAOStrength: 0.26
-  refractionDepthScale: 3.2
-  refractionAbsorption: {r: 0.62, g: 0.2, b: 0.09, a: 1}
-  shallowScatterColor: {r: 0.055, g: 0.48, b: 0.5, a: 1}
-  refractionSunAbsorption: 0.88
-  causticsStrength: 1.35
-  causticsDepthFade: 5.2
+  fogDistance: 500
+  capillaryNormalStrength: 0.16
+  troughAOStrength: 0.22
+  refractionDepthScale: 5.2
+  refractionAbsorption: {r: 0.64, g: 0.14, b: 0.075, a: 1}
+  shallowScatterColor: {r: 0.04, g: 0.56, b: 0.58, a: 1}
+  refractionSunAbsorption: 0.8
+  causticsStrength: 1.5
+  causticsDepthFade: 5.8
