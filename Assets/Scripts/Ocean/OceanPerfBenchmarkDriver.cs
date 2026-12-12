@@ -184,6 +184,7 @@ namespace Water.Ocean
             string featureName = target switch
             {
                 "ssao" => "SSAO",
+                "ssao_half" => "SSAO",
                 "clouds" => "OceanVolumetricClouds",
                 "ssr" => "OceanSSR",
                 "seamist" => "OceanSeaMist",
@@ -262,6 +263,29 @@ namespace Water.Ocean
                     break;
                 case "candidate":
                     CandidateActive = ablated;
+                    break;
+                case "ssao_half":
+                    if (targetFeature != null)
+                    {
+                        var settingsField = targetFeature.GetType().GetField("m_Settings",
+                            BindingFlags.Instance | BindingFlags.NonPublic);
+                        if (settingsField != null)
+                        {
+                            object settingsObj = settingsField.GetValue(targetFeature);
+                            if (settingsObj != null)
+                            {
+                                var dsField = settingsObj.GetType().GetField("Downsample",
+                                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                                var srcField = settingsObj.GetType().GetField("Source",
+                                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                                if (dsField != null)
+                                    dsField.SetValue(settingsObj, ablated);
+                                if (srcField != null)
+                                    srcField.SetValue(settingsObj, Enum.ToObject(srcField.FieldType, ablated ? 0 : 1));
+                                targetFeature.Create();
+                            }
+                        }
+                    }
                     break;
                 case "ssao":
                 case "clouds":
