@@ -83,22 +83,21 @@ OceanSSRResult EvaluateOceanSSR(float3 positionWS, float3 view, float3 ssrNormal
     float safeStep = max(0.25 * pixelStep, 1e-5);
     float traceEnd = 1.0;
     float lastClearT = 0.0;
-    int maxMip = (int)_OceanSSRParams.y + 1;
-    int maxTraceMip = min(maxMip, 8);
-    int mip = 0;
+    int maxHiZMip = min((int)_OceanSSRParams.y, 7);
+    int hizMip = 0;
     int maxSteps = clamp((int)_SSRMaxSteps, 8, 64);
     int consecutiveRejects = 0;
 
     [loop]
     for (int i = 0; i < maxSteps && t < traceEnd; ++i)
     {
-        // Match the reducer's 2^mip footprint. The last cell owns any odd trailing texels.
+        // Traverse exclusively in half-res Hi-Z space (hizMip 0 == 2x2 full-res conservative depth)
+        // to avoid per-step mip==0 warp divergence and full-res depth fetches on empty/sky rays.
         float2 uv = saturate(uvStart + uvDelta * min(t + safeStep, traceEnd));
-        uint2 mipSize = (uint2)fullSize;
-        if (mip > 0)
-            mipSize = max(1u, (uint2)_OceanSSRHiZSize.xy >> (mip - 1));
-        uint footprint = 1u << mip;
-        uint2 cell = min((uint2)(uv * fullSize) >> mip, mipSize - 1u);
+        uint2 mipSize = max(1u, (uint2)_OceanSSRHiZSize.xy >> hizMip);
+        uint shift = (uint)(hizMip + 1);
+        uint footprint = 1u << shift;
+        uint2 cell = min((uint2)(uv * fullSize) >> shift, mipSize - 1u);
         float2 minUV = float2(cell * footprint) * _OceanSSRFullSize.zw;
         float2 maxUV = float2((cell + 1u) * footprint) * _OceanSSRFullSize.zw;
         maxUV = lerp(maxUV, 1.0, step(float2(mipSize), float2(cell + 1u)));
@@ -106,108 +105,108 @@ OceanSSRResult EvaluateOceanSSR(float3 positionWS, float3 view, float3 ssrNormal
         cellExit = lerp(traceEnd, cellExit, step(1e-7, abs(uvDelta)));
         float nextT = min(traceEnd, max(t + safeStep, min(cellExit.x, cellExit.y)));
         float insideEnd = max(t, nextT - safeStep);
-        float rayDepth = rcp(lerp(startInvDepth, endInvDepth, t));
-        float endDepth = rcp(lerp(startInvDepth, endInvDepth, insideEnd));
-        float2 cellUV = (float2(cell) + 0.5) / float2(mipSize);
-        float rawDepth;
-        UNITY_BRANCH
-        if (mip == 0)
-            rawDepth = SampleOceanSSRFullDepth(cellUV);
-        else
-            rawDepth = SAMPLE_TEXTURE2D_LOD(_OceanHiZDepthTex, sampler_PointClamp, cellUV, mip - 1).r;
-        float sceneDepth = LinearEyeDepth(rawDepth, _ZBufferParams);
-        if (!OceanSSRIsSky(rawDepth) && max(rayDepth, endDepth) > sceneDepth)
+        float2 cellUV = (float2(cell) + 0.5) * rcp(float2(mipSize));
+        float rawDepth = SAMPLE_TEXTURE2D_LOD(_OceanHiZDepthTex, sampler_PointClamp, cellUV, hizMip).r;
+
+        if (!OceanSSRIsSky(rawDepth))
         {
-            if (mip > 0)
+            float rayDepth = rcp(lerp(startInvDepth, endInvDepth, t));
+            float endDepth = rcp(lerp(startInvDepth, endInvDepth, insideEnd));
+            float sceneDepth = LinearEyeDepth(rawDepth, _ZBufferParams);
+            if (max(rayDepth, endDepth) > sceneDepth)
             {
-                --mip;
-                continue;
-            }
-
-            float stepDelta = abs(endDepth - rayDepth);
-            float thickness = _SSRThickness + 0.08 * sceneDepth + stepDelta;
-            bool behindAtEntry = rayDepth > sceneDepth;
-            float depthGap = (behindAtEntry ? rayDepth : endDepth) - sceneDepth;
-            if (depthGap > 0.0 && depthGap < thickness)
-            {
-                float low = behindAtEntry ? max(lastClearT, t - 2.0 * pixelStep) : t;
-                float high = behindAtEntry ? min(t + safeStep, insideEnd) : insideEnd;
-                [unroll]
-                for (int refinement = 0; refinement < 4; ++refinement)
+                if (hizMip > 0)
                 {
-                    float middle = (low + high) * 0.5;
-                    float middleRaw = SampleOceanSSRFullDepth(saturate(uvStart + uvDelta * middle));
-                    float middleScene = LinearEyeDepth(middleRaw, _ZBufferParams);
-                    float middleRay = rcp(lerp(startInvDepth, endInvDepth, middle));
-                    if (!OceanSSRIsSky(middleRaw) && middleRay > middleScene)
-                        high = middle;
-                    else
-                        low = middle;
+                    --hizMip;
+                    continue;
                 }
 
-                float2 hitUV = saturate(uvStart + uvDelta * high);
-                float hitRaw = SampleOceanSSRFullDepth(hitUV);
-                float hitLinearDepth = LinearEyeDepth(hitRaw, _ZBufferParams);
-                float hitGap = rcp(lerp(startInvDepth, endInvDepth, high)) - hitLinearDepth;
-                if (OceanSSRIsSky(hitRaw))
+                float stepDelta = abs(endDepth - rayDepth);
+                float thickness = _SSRThickness + 0.08 * sceneDepth + stepDelta;
+                bool behindAtEntry = rayDepth > sceneDepth;
+                float depthGap = (behindAtEntry ? rayDepth : endDepth) - sceneDepth;
+                if (depthGap > 0.0 && depthGap < thickness)
                 {
-                    hitUV = cellUV;
-                    hitRaw = rawDepth;
-                    hitLinearDepth = sceneDepth;
-                    hitGap = depthGap;
-                }
-                thickness = _SSRThickness + 0.08 * hitLinearDepth + stepDelta;
-                if (!OceanSSRIsSky(hitRaw) && hitGap > 0.0 && hitGap < thickness)
-                {
-                    float clipDepth = hitRaw;
-                #if !UNITY_REVERSED_Z
-                    clipDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, clipDepth);
-                #endif
-                    float3 hitPosWS = ComputeWorldSpacePosition(hitUV, clipDepth, UNITY_MATRIX_I_VP);
-                    if (hitPosWS.y >= positionWS.y - 0.25)
+                    float low = behindAtEntry ? max(lastClearT, t - 2.0 * pixelStep) : t;
+                    float high = behindAtEntry ? min(t + safeStep, insideEnd) : insideEnd;
+                    [unroll]
+                    for (int refinement = 0; refinement < 2; ++refinement)
                     {
-                        float hitDist = distance(hitPosWS, positionWS);
-                        float ggxAlpha = envRoughness * envRoughness;
-                        float coneRadiusPx = ggxAlpha * _SSRConeStretch
-                            * (hitDist * abs(UNITY_MATRIX_P[1][1]) * 0.5 * _OceanSSRParams.w)
-                            / max(1.0, hitLinearDepth);
-                        result.colorMip = clamp(log2(max(1.0, coneRadiusPx)), 0.0, _OceanSSRParams.z);
-                        half3 color = SAMPLE_TEXTURE2D_LOD(_OceanSSRColorTex,
-                            sampler_TrilinearClamp, hitUV, result.colorMip).rgb;
-                        if (result.colorMip < 1.0 && envRoughness < 0.20)
-                        {
-                            float sharpWeight = (1.0 - smoothstep(0.0, 1.0, result.colorMip))
-                                * (1.0 - smoothstep(0.05, 0.20, envRoughness));
-                            half3 sharp = SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_LinearClamp,
-                                hitUV, 0).rgb;
-                            color = lerp(color, sharp, (half)sharpWeight);
-                        }
+                        float middle = (low + high) * 0.5;
+                        float middleRaw = SampleOceanSSRFullDepth(saturate(uvStart + uvDelta * middle));
+                        float middleScene = LinearEyeDepth(middleRaw, _ZBufferParams);
+                        float middleRay = rcp(lerp(startInvDepth, endInvDepth, middle));
+                        if (!OceanSSRIsSky(middleRaw) && middleRay > middleScene)
+                            high = middle;
+                        else
+                            low = middle;
+                    }
 
-                        float2 edgeDist = min(hitUV, 1.0 - hitUV);
-                        float edgeFade = smoothstep(0.0, _SSREdgeFade, min(edgeDist.x, edgeDist.y));
-                        float facingFade = smoothstep(0.0, 0.1, dot(ssrNormal, view))
-                            * (1.0 - smoothstep(0.05, 0.25, reflVS.z));
-                        float distFade = 1.0 - smoothstep(0.78 * _SSRMaxDistance, _SSRMaxDistance,
-                            max(distanceWS, hitDist));
-                        float thicknessFade = 1.0 - smoothstep(thickness * 0.65, thickness, hitGap);
-                        result.color = color;
-                        result.confidence = saturate(_SSRStrength) * edgeFade * facingFade * distFade
-                            * thicknessFade;
-                        return result;
+                    float2 hitUV = saturate(uvStart + uvDelta * high);
+                    float hitRaw = SampleOceanSSRFullDepth(hitUV);
+                    float hitLinearDepth = LinearEyeDepth(hitRaw, _ZBufferParams);
+                    float hitGap = rcp(lerp(startInvDepth, endInvDepth, high)) - hitLinearDepth;
+                    if (OceanSSRIsSky(hitRaw))
+                    {
+                        hitUV = cellUV;
+                        hitRaw = rawDepth;
+                        hitLinearDepth = sceneDepth;
+                        hitGap = depthGap;
+                    }
+                    thickness = _SSRThickness + 0.08 * hitLinearDepth + stepDelta;
+                    if (!OceanSSRIsSky(hitRaw) && hitGap > 0.0 && hitGap < thickness)
+                    {
+                        float clipDepth = hitRaw;
+                    #if !UNITY_REVERSED_Z
+                        clipDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, clipDepth);
+                    #endif
+                        float3 hitPosWS = ComputeWorldSpacePosition(hitUV, clipDepth, UNITY_MATRIX_I_VP);
+                        if (hitPosWS.y >= positionWS.y - 0.25)
+                        {
+                            float hitDist = distance(hitPosWS, positionWS);
+                            float ggxAlpha = envRoughness * envRoughness;
+                            float coneRadiusPx = ggxAlpha * _SSRConeStretch
+                                * (hitDist * abs(UNITY_MATRIX_P[1][1]) * 0.5 * _OceanSSRParams.w)
+                                / max(1.0, hitLinearDepth);
+                            result.colorMip = clamp(log2(max(1.0, coneRadiusPx)), 0.0, _OceanSSRParams.z);
+                            half3 color = SAMPLE_TEXTURE2D_LOD(_OceanSSRColorTex,
+                                sampler_TrilinearClamp, hitUV, result.colorMip).rgb;
+                            if (result.colorMip < 1.0 && envRoughness < 0.20)
+                            {
+                                float sharpWeight = (1.0 - smoothstep(0.0, 1.0, result.colorMip))
+                                    * (1.0 - smoothstep(0.05, 0.20, envRoughness));
+                                half3 sharp = SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_LinearClamp,
+                                    hitUV, 0).rgb;
+                                color = lerp(color, sharp, (half)sharpWeight);
+                            }
+
+                            float2 edgeDist = min(hitUV, 1.0 - hitUV);
+                            float edgeFade = smoothstep(0.0, _SSREdgeFade, min(edgeDist.x, edgeDist.y));
+                            float facingFade = smoothstep(0.0, 0.1, dot(ssrNormal, view))
+                                * (1.0 - smoothstep(0.05, 0.25, reflVS.z));
+                            float distFade = 1.0 - smoothstep(0.78 * _SSRMaxDistance, _SSRMaxDistance,
+                                max(distanceWS, hitDist));
+                            float thicknessFade = 1.0 - smoothstep(thickness * 0.65, thickness, hitGap);
+                            result.color = color;
+                            result.confidence = saturate(_SSRStrength) * edgeFade * facingFade * distFade
+                                * thicknessFade;
+                            return result;
+                        }
                     }
                 }
-            }
 
-            ++consecutiveRejects;
-            float rejectStride = float(1u << min(consecutiveRejects, 4)) * pixelStep;
-            t = min(traceEnd, max(nextT, t + rejectStride));
-            continue;
+                ++consecutiveRejects;
+                float rejectStride = float(2u << min(consecutiveRejects, 4)) * pixelStep;
+                t = min(traceEnd, max(nextT, t + rejectStride));
+                hizMip = min(consecutiveRejects, min(2, maxHiZMip));
+                continue;
+            }
         }
 
         consecutiveRejects = 0;
         lastClearT = insideEnd;
         t = nextT;
-        mip = min(mip + 1, maxTraceMip);
+        hizMip = min(hizMip + 1, maxHiZMip);
     }
     return result;
 }
