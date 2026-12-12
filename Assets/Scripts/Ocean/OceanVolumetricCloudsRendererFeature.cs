@@ -614,7 +614,9 @@ namespace Water.Ocean
             cmd.SetComputeIntParam(compute, "_CloudFrameIndex", stateFrameIndex);
             cmd.SetComputeTextureParam(compute, raymarchKernel, "_CloudRaymarchOut", raymarchTarget.nameID);
             cmd.SetComputeTextureParam(compute, raymarchKernel, "_CloudDepthStepsOut", depthStepsTarget.nameID);
-            cmd.DispatchCompute(compute, raymarchKernel, (width + 7) / 8, (height + 7) / 8, 1);
+            int raymarchWidth = (deterministic || !valid) ? width : (width + 3) / 4;
+            int raymarchHeight = (deterministic || !valid) ? height : (height + 3) / 4;
+            cmd.DispatchCompute(compute, raymarchKernel, (raymarchWidth + 7) / 8, (raymarchHeight + 7) / 8, 1);
             ++RaymarchDispatchCount;
 
             cmd.SetComputeTextureParam(compute, reprojectKernel, "_CloudRaymarch", raymarchTarget.nameID);

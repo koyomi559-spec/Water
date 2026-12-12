@@ -462,24 +462,47 @@ uint2 InterleaveOffset()
 [numthreads(8, 8, 1)]
 void CS_RaymarchClouds(uint3 id : SV_DispatchThreadID)
 {
-    if (any(id.xy >= uint2(_CloudBufferSize.xy))) return;
+    uint2 bufSize = uint2(_CloudBufferSize.xy);
     bool dense = _CloudDeterministic > 0.5 || _CloudHistoryValid < 0.5;
-    if (!dense && any((id.xy & 3u) != InterleaveOffset()))
+    uint2 offset = InterleaveOffset();
+    uint2 tileOrigin = id.xy * 4u;
+    uint2 pixel = dense ? id.xy : (tileOrigin + offset);
+    if (!dense)
     {
-        _CloudRaymarchOut[id.xy] = kClearCloud;
-        _CloudDepthStepsOut[id.xy] = float2(0.0, -1.0);
+        if (any(tileOrigin >= bufSize)) return;
+        [unroll]
+        for (uint oy = 0u; oy < 4u; ++oy)
+        {
+            uint py = tileOrigin.y + oy;
+            if (py >= bufSize.y) continue;
+            [unroll]
+            for (uint ox = 0u; ox < 4u; ++ox)
+            {
+                uint px = tileOrigin.x + ox;
+                if (px < bufSize.x && (ox != offset.x || oy != offset.y))
+                    _CloudDepthStepsOut[uint2(px, py)] = float2(0.0, -1.0);
+            }
+        }
+    }
+    if (any(pixel >= bufSize)) return;
+
+    float3 ray = ViewRay((float2(pixel) + 0.5) * _CloudBufferSize.zw);
+    if (ray.y <= 0.002)
+    {
+        // TraceClouds multiplies radiance by smoothstep(0.002, 0.035, ray.y), so <= 0.002 is identically clear.
+        _CloudRaymarchOut[pixel] = kClearCloud;
+        _CloudDepthStepsOut[pixel] = float2(kNoCloudDistanceKm, 0.0);
         return;
     }
 
-    float3 ray = ViewRay((float2(id.xy) + 0.5) * _CloudBufferSize.zw);
     float3 position = _CloudCameraPosition * 0.001;
     position.y = max(position.y, 0.001);
-    float baseJitter = frac(0.5 + 0.7548776662 * float(id.x) + 0.5698402910 * float(id.y));
+    float baseJitter = frac(0.5 + 0.7548776662 * float(pixel.x) + 0.5698402910 * float(pixel.y));
     float jitter = dense ? baseJitter : frac(baseJitter + float((uint)_CloudFrameIndex >> 4u) * 0.61803399);
     float2 metadata;
     int steps = (int)lerp(64.0, 112.0, pow(1.0 - saturate(abs(ray.y) * 2.2), 1.5));
-    _CloudRaymarchOut[id.xy] = TraceClouds(PlanetPosition(position), ray, steps, jitter, true, metadata);
-    _CloudDepthStepsOut[id.xy] = metadata;
+    _CloudRaymarchOut[pixel] = TraceClouds(PlanetPosition(position), ray, steps, jitter, true, metadata);
+    _CloudDepthStepsOut[pixel] = metadata;
 }
 
 float4 SampleHistorySharp(float2 uv, int2 size)
@@ -555,22 +578,24 @@ void CS_ReprojectClouds(uint3 id : SV_DispatchThreadID)
     int2 size = int2(_CloudBufferSize.xy);
     if (any(id.xy >= uint2(size))) return;
     int2 pixel = int2(id.xy);
-    float2 metadata = _CloudDepthSteps.Load(int3(pixel, 0));
-    float4 current = _CloudRaymarch.Load(int3(pixel, 0));
     if (_CloudDeterministic > 0.5 || _CloudHistoryValid < 0.5)
     {
-        StoreCloudHistory(id.xy, current, metadata);
+        float2 denseMeta = _CloudDepthSteps.Load(int3(pixel, 0));
+        float4 denseColor = _CloudRaymarch.Load(int3(pixel, 0));
+        StoreCloudHistory(id.xy, denseColor, denseMeta);
         return;
     }
 
-    bool traced = metadata.y >= 0.0;
     int2 offset = int2(InterleaveOffset());
+    bool traced = all((id.xy & 3u) == uint2(offset));
     int2 last = offset + (max(0, size - 1 - offset) & ~3);
     float2 uv = (float2(pixel) + 0.5) * _CloudBufferSize.zw;
     float3 ray = ViewRay(uv);
 
     if (!traced)
     {
+        float2 metadata;
+        float4 current;
         float2 prevMetaGuess = _CloudHistoryDepth.Load(int3(pixel, 0));
         float distGuessKm = prevMetaGuess.x > 0.01 ? prevMetaGuess.x : kNoCloudDistanceKm;
         float3 world = _CloudCameraPosition + ray * (distGuessKm * 1000.0);
@@ -604,6 +629,9 @@ void CS_ReprojectClouds(uint3 id : SV_DispatchThreadID)
         StoreCloudHistory(id.xy, current, metadata);
         return;
     }
+
+    float2 metadata = _CloudDepthSteps.Load(int3(pixel, 0));
+    float4 current = _CloudRaymarch.Load(int3(pixel, 0));
 
     int2 nearest = clamp(offset + int2(round(float2(pixel - offset) * 0.25)) * 4, offset, last);
     float4 sum = 0.0;
