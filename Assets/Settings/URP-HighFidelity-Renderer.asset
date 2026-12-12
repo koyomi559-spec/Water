@@ -76,7 +76,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 2b8165c76b270904b8dc2052177107b4, type: 3}
   m_Name: OceanSpray
   m_EditorClassIdentifier: 
-  m_Active: 1
+  m_Active: 0
   sprayCompute: {fileID: 7200000, guid: 84acd303e20d4e444a5f0ec18876bf89, type: 3}
   sprayShader: {fileID: 4800000, guid: 41e00b0fc2caa284dae97690328be422, type: 3}
   sprayFlipbook: {fileID: 2800000, guid: 178f1905f24aca44e85a91a676038812, type: 3}

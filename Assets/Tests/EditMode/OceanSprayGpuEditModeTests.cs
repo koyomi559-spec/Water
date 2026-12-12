@@ -206,6 +206,37 @@ public sealed class OceanSprayGpuEditModeTests
     }
 
     [Test]
+    public void DisablingSprayMutesBothGpuAndLegacySprayWithoutAffectingMist()
+    {
+        var controller = Track(new GameObject("E13 Disabled Spray")).AddComponent<OceanAtmosphereVfxController>();
+        var reef = Track(new GameObject("E13 disabled reef")).AddComponent<ParticleSystem>();
+        var crest = Track(new GameObject("E13 disabled crest")).AddComponent<ParticleSystem>();
+        var mist = Track(new GameObject("E13 intact mist")).AddComponent<ParticleSystem>();
+        SetField(controller, "reefBreakSpray", reef);
+        SetField(controller, "crestSpindrift", crest);
+        SetField(controller, "lowSeaMist", mist);
+        SetField(controller, "useVolumetricMist", true);
+        SetField(controller, "volumetricMistWeight", 1f);
+        SetField(controller, "enableSpray", false);
+
+        controller.ApplyProfile(BuiltInOceanProfile.NordicStorm);
+        controller.SimulateDeterministic(1.25);
+        Invoke(controller, "LateUpdate");
+
+        Assert.That(Shader.GetGlobalFloat(Weight), Is.Zero);
+        Assert.That(Shader.GetGlobalVector(LayerScales), Is.EqualTo(Vector4.zero));
+        Assert.That(Shader.GetGlobalVector(Emission), Is.EqualTo(Vector4.zero));
+        Assert.That(reef.emission.enabled, Is.False);
+        Assert.That(crest.emission.enabled, Is.False);
+        Assert.That(reef.particleCount, Is.Zero);
+        Assert.That(crest.particleCount, Is.Zero);
+        Assert.That(reef.GetComponent<ParticleSystemRenderer>().enabled, Is.False);
+        Assert.That(crest.GetComponent<ParticleSystemRenderer>().enabled, Is.False);
+        Assert.That(Shader.GetGlobalFloat("_OceanVolumetricMistWeight"), Is.EqualTo(1f));
+        Assert.That(mist.emission.enabled, Is.True);
+    }
+
+    [Test]
     public void InitializesFullPoolAndDisposeReleasesAllResources()
     {
         var (feature, camera) = CreateSimulation();

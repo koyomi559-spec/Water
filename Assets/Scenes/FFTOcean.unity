@@ -2810,7 +2810,7 @@ ParticleSystem:
           m_PostInfinity: 2
           m_RotationOrder: 4
   EmissionModule:
-    enabled: 1
+    enabled: 0
     serializedVersion: 4
     rateOverTime:
       serializedVersion: 2
@@ -7328,6 +7328,7 @@ MonoBehaviour:
     anisotropy: 0.58
     pointLightHalo: 6.5
     mistTint: {r: 0.78, g: 0.86, b: 0.94, a: 1}
+  enableSpray: 0
   useGpuSpray: 1
   gpuSprayWeight: 1
   layer1DropletScale: 1
@@ -15091,7 +15092,7 @@ ParticleSystem:
           m_PostInfinity: 2
           m_RotationOrder: 4
   EmissionModule:
-    enabled: 1
+    enabled: 0
     serializedVersion: 4
     rateOverTime:
       serializedVersion: 2

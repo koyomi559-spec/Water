@@ -62,6 +62,7 @@ namespace Water.Ocean
         [SerializeField]
         private SeaMistProfileSettings nordicStormMist = GetSeaMistSettingsForProfile(BuiltInOceanProfile.NordicStorm);
 
+        [SerializeField] private bool enableSpray = true;
         [SerializeField] private bool useGpuSpray = true;
         [SerializeField, Range(0f, 1f)] private float gpuSprayWeight = 1f;
         [SerializeField, Range(0f, 2f)] private float layer1DropletScale = 1f;
@@ -137,6 +138,14 @@ namespace Water.Ocean
 
         private void LateUpdate()
         {
+            if (!enableSpray)
+            {
+                gpuSprayActive = false;
+                DisableLegacySpray(reefBreakSpray);
+                DisableLegacySpray(crestSpindrift);
+                return;
+            }
+
             // Disposing the renderer feature can clear the shared weight while this component stays enabled.
             bool active = Shader.GetGlobalFloat(GpuSprayWeightId) > 0f;
             if (active != gpuSprayActive)
@@ -155,7 +164,16 @@ namespace Water.Ocean
             Shader.SetGlobalVector(SprayEmissionId, Vector4.zero);
             Shader.SetGlobalVector(SprayAppearanceId, Vector4.zero);
             Shader.SetGlobalVector(SprayTintId, Vector4.zero);
-            SetLegacySprayVisibility(false);
+            if (enableSpray)
+            {
+                SetLegacySprayVisibility(false);
+            }
+            else
+            {
+                gpuSprayActive = false;
+                DisableLegacySpray(reefBreakSpray);
+                DisableLegacySpray(crestSpindrift);
+            }
             OceanSprayRendererFeature.ActiveInstance?.ResetPool();
         }
 
@@ -163,8 +181,16 @@ namespace Water.Ocean
         {
             activeProfile = profile;
             var settings = GetSettingsForProfile(profile);
-            Configure(reefBreakSpray, settings.reefRate, settings.windVelocity, settings.sprayAlpha);
-            Configure(crestSpindrift, settings.crestRate, settings.windVelocity, settings.sprayAlpha);
+            if (enableSpray)
+            {
+                Configure(reefBreakSpray, settings.reefRate, settings.windVelocity, settings.sprayAlpha);
+                Configure(crestSpindrift, settings.crestRate, settings.windVelocity, settings.sprayAlpha);
+            }
+            else
+            {
+                DisableLegacySpray(reefBreakSpray);
+                DisableLegacySpray(crestSpindrift);
+            }
             Configure(lowSeaMist, settings.mistRate, settings.windVelocity, settings.mistAlpha);
             if (isActiveAndEnabled)
             {
@@ -175,6 +201,20 @@ namespace Water.Ocean
 
         private void PublishGpuSpray()
         {
+            if (!enableSpray)
+            {
+                Shader.SetGlobalFloat(GpuSprayWeightId, 0f);
+                Shader.SetGlobalVector(SprayLayerScalesId, Vector4.zero);
+                Shader.SetGlobalVector(SprayEmissionId, Vector4.zero);
+                Shader.SetGlobalVector(SprayAppearanceId, Vector4.zero);
+                Shader.SetGlobalVector(SprayTintId, Vector4.zero);
+                OceanSprayRendererFeature.ActiveInstance?.ResetPool();
+                gpuSprayActive = false;
+                DisableLegacySpray(reefBreakSpray);
+                DisableLegacySpray(crestSpindrift);
+                return;
+            }
+
             GpuSprayProfileSettings settings = activeProfile switch
             {
                 BuiltInOceanProfile.CrystalShallows => crystalShallowsSpray,
@@ -211,6 +251,18 @@ namespace Water.Ocean
                 sprayRenderer.enabled = !gpuSprayActive;
         }
 
+        private static void DisableLegacySpray(ParticleSystem system)
+        {
+            if (system == null)
+                return;
+
+            var emission = system.emission;
+            emission.enabled = false;
+            system.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+            if (system.TryGetComponent(out ParticleSystemRenderer sprayRenderer))
+                sprayRenderer.enabled = false;
+        }
+
         private void PublishSeaMist()
         {
             SeaMistProfileSettings settings = activeProfile switch
@@ -240,8 +292,16 @@ namespace Water.Ocean
         public void SimulateDeterministic(double timeSeconds)
         {
             float seconds = (float)Math.Max(0.0, timeSeconds);
-            Simulate(reefBreakSpray, reefSeed, seconds);
-            Simulate(crestSpindrift, crestSeed, seconds);
+            if (enableSpray)
+            {
+                Simulate(reefBreakSpray, reefSeed, seconds);
+                Simulate(crestSpindrift, crestSeed, seconds);
+            }
+            else
+            {
+                DisableLegacySpray(reefBreakSpray);
+                DisableLegacySpray(crestSpindrift);
+            }
             Simulate(lowSeaMist, mistSeed, seconds);
         }
 
