@@ -288,7 +288,30 @@ void CS_InjectAndScatter(uint3 id : SV_DispatchThreadID)
             + exp(-front.a * halfStep) * back.rgb * SegmentIntegral(back.a, halfStep);
         injected.rgb = radiance / SegmentIntegral(injected.a, 2.0 * halfStep);
     }
-    _OceanSeaMistInjectedOut[id] = injected;
+
+    // EXP-021: fuse 1:1 voxel temporal reprojection directly into CS_InjectAndScatter
+    // to eliminate intermediate 128x72x64 RGBA16F write+read traffic (9.44 MB/frame) and 1 compute dispatch.
+    [branch]
+    if (_OceanSeaMistTemporalParams.x > 0.5 && _OceanSeaMistTemporalParams.z < 0.5 && injected.a > 0.0)
+    {
+        float3 positionWS = _OceanSeaMistCamPos.xyz + ray * SliceDepth(id.z + 0.5);
+        float4 previous = mul(_OceanSeaMistPrevViewProj, float4(positionWS, 1.0));
+        if (previous.w > 1e-5)
+        {
+            float3 ndc = previous.xyz / previous.w;
+            float2 uv = ndc.xy * 0.5 + 0.5;
+            float depth = distance(positionWS, _OceanSeaMistPrevCamPos.xyz);
+            if (all(uv >= 0.0) && all(uv <= 1.0) && ndc.z >= 0.0 && ndc.z <= 1.0
+                && depth >= _OceanSeaMistParams.y && depth <= _OceanSeaMistParams.z)
+            {
+                float w = log(depth / _OceanSeaMistParams.y) / log(_OceanSeaMistParams.z / _OceanSeaMistParams.y);
+                float4 history = _OceanSeaMistHistory.SampleLevel(sampler_LinearClamp, float3(uv, w), 0);
+                float agreement = min(injected.a, history.a) / max(1e-5, max(injected.a, history.a));
+                injected = lerp(injected, history, 0.85 * agreement);
+            }
+        }
+    }
+    _OceanSeaMistHistoryOut[id] = injected;
 }
 
 [numthreads(8, 8, 4)]

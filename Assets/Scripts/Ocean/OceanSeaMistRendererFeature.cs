@@ -281,16 +281,12 @@ namespace Water.Ocean
             cmd.SetComputeFloatParam(compute, DebugId, (float)debugMode);
             BindInjectionInputs(cmd, lights, mainLightIndex);
 
-            cmd.SetComputeTextureParam(compute, injectKernel, "_OceanSeaMistInjectedOut", injected.rt);
-            cmd.DispatchCompute(compute, injectKernel, FroxelWidth / 8, FroxelHeight / 8, FroxelDepth / 4);
-
             int next = 1 - historyIndex;
             cmd.SetComputeMatrixParam(compute, "_OceanSeaMistPrevViewProj", previousViewProj);
             cmd.SetComputeVectorParam(compute, "_OceanSeaMistPrevCamPos", previousPosition);
-            cmd.SetComputeTextureParam(compute, temporalKernel, "_OceanSeaMistInjected", injected.rt);
-            cmd.SetComputeTextureParam(compute, temporalKernel, "_OceanSeaMistHistory", history[historyIndex].rt);
-            cmd.SetComputeTextureParam(compute, temporalKernel, "_OceanSeaMistHistoryOut", history[next].rt);
-            cmd.DispatchCompute(compute, temporalKernel, FroxelWidth / 8, FroxelHeight / 8, FroxelDepth / 4);
+            cmd.SetComputeTextureParam(compute, injectKernel, "_OceanSeaMistHistory", history[historyIndex].rt);
+            cmd.SetComputeTextureParam(compute, injectKernel, "_OceanSeaMistHistoryOut", history[next].rt);
+            cmd.DispatchCompute(compute, injectKernel, FroxelWidth / 8, FroxelHeight / 8, FroxelDepth / 4);
 
             cmd.SetComputeTextureParam(compute, accumulateKernel, "_OceanSeaMistReprojected", history[next].rt);
             cmd.SetComputeTextureParam(compute, accumulateKernel, "_OceanSeaMistIntegratedOut", integrated.rt);
