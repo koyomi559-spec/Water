@@ -13,9 +13,11 @@ A real-time physically inspired ocean, coastal optics, and atmosphere rendering 
 
 | Spectral Buoyancy & 3D Sea Mist Halo (`CAM-01`) | Nordic Storm Overcast (`CAM-04`) |
 | :---: | :---: |
-| ![Buoy Close-up & Sea Mist](Media/Showcase/02-golden-buoy-mist.jpg) | ![Nordic Storm](Media/Showcase/05-nordic-storm.jpg) |
-| **Crystal Shallows Cove · Refraction & RGB Caustics (`CAM-05`)** | **Shallow Beach Swash & Three-Layer Foam (`CAM-06`)** |
-| ![Crystal Shallows Cove](Media/Showcase/03-crystal-cove.jpg) | ![Shallow Beach Swash](Media/Showcase/04-shallow-beach.jpg) |
+| ![Buoy Close-up & Sea Mist](Media/Showcase/02-golden-buoy-mist.jpg)<br><sub>`E15` GPU FPI spectral buoyancy, `E14` froxel mist beacon halo & crest SSS</sub> | ![Nordic Storm](Media/Showcase/05-nordic-storm.jpg)<br><sub>`E11` multi-scattered storm clouds, cloud shadows & moody coastal swell</sub> |
+| **Crystal Shallows Cove (`CAM-05`)** | **Shallow Beach Shoreline Boundary (`CAM-06`)** |
+| ![Crystal Shallows Cove](Media/Showcase/03-crystal-cove.jpg)<br><sub>Elevated cove view: `E07` Snell refraction, dual-pass Beer-Lambert clarity & `E08` submerged RGB caustics</sub> | ![Shallow Beach Swash](Media/Showcase/04-shallow-beach.jpg)<br><sub>`1.75 m` eye-level beach POV: `E01` GPU JFA swash arc, `E06` three-layer foam & `E12` dry-to-wet sand transition</sub> |
+
+> **Complementary Shallow-Water Views (`CAM-05` vs `CAM-06`)**: `CAM-05` looks down into the cove to highlight deep-to-shallow optical clarity, reef refraction, and RGB dispersion caustics; `CAM-06` drops to a `1.75 m` human eye-level beach perspective to expose the full **land-water shoreline boundary** — coupling the baked GPU JFA shoreline SDF (`_OceanCoastalFieldTex`) with spilling swash foam, porous dry-to-wet sand darkening (`FFTOceanWetness.hlsl`), and foreground-leak-guarded shallow Beer-Lambert absorption.
 
 ---
 
@@ -146,4 +148,4 @@ AfterRenderingTransparents → Post-Processing
 
 ## 中文简介
 
-本项目是基于 **Unity 2022.3 / URP 14 / D3D11** 构建的实时频谱海洋、浅水光学与物理大气渲染工程（`E01–E16` 里程碑 v1.0 + Track B 21 组 GPU 性能单变量 A/B 优化完成）。核心涵盖 4 级联 JONSWAP+TMA IFFT 海浪、GPU JFA 岸线距离场与拍岸波、Elfouhaily 毛细微法线、LEAN + 投影空间各向异性 GGX 高光抗锯齿、三层平流泡沫、Snell 浅水折射与 RGB 色散焦散、Hillaire 物理大气与多散射体积云/云影、3D Froxel 低空盐雾、保守 Reversed-Z Hi-Z SSR、URP 14 TAA 海面运动矢量、异步 GPU 频谱浮力以及滑窗 SWE + Kelvin 船尾迹。在保持 4K 零 P0 视觉退化的前提下，通过独立 Build 交替配对 A/B 实测将 1080p 硬件 GPU 帧耗时从 `5.02 ms` 降至 **`3.84 ms`（`-23.6%`，`182 → 232 FPS`，显存净省 `49 MB`）**。更多图文拆解请见[个人作品集专题页](https://koyomi-portfolio.koyomi559.workers.dev/projects/fft-ocean/)。
+本项目是基于 **Unity 2022.3 / URP 14 / D3D11** 构建的实时频谱海洋、浅水光学与物理大气渲染工程（`E01–E16` 里程碑 v1.0 + Track B 21 组 GPU 性能单变量 A/B 优化完成）。核心涵盖 4 级联 JONSWAP+TMA IFFT 海浪、GPU JFA 岸线距离场与拍岸波、Elfouhaily 毛细微法线、LEAN + 投影空间各向异性 GGX 高光抗锯齿、三层平流泡沫、Snell 浅水折射与 RGB 色散焦散、Hillaire 物理大气与多散射体积云/云影、3D Froxel 低空盐雾、保守 Reversed-Z Hi-Z SSR、URP 14 TAA 海面运动矢量、异步 GPU 频谱浮力以及滑窗 SWE + Kelvin 船尾迹；浅滩展示通过 **`CAM-05` 俯视浅湾折射焦散**与 **`CAM-06` 1.75m 沙滩人眼水陆交界**双机位互补呈现拍岸白沫、干湿沙潮湿带与浅水透射过渡。在保持 4K 零 P0 视觉退化的前提下，通过独立 Build 交替配对 A/B 实测将 1080p 硬件 GPU 帧耗时从 `5.02 ms` 降至 **`3.84 ms`（`-23.6%`，`182 → 232 FPS`，显存净省 `49 MB`）**。更多图文拆解请见[个人作品集专题页](https://koyomi-portfolio.koyomi559.workers.dev/projects/fft-ocean/)。
