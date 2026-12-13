@@ -152,6 +152,11 @@ namespace Water.Ocean
                         cam.transform.eulerAngles = new Vector3(10.0f, 322.5f, 0f);
                         cam.fieldOfView = 48f;
                         break;
+                    case "CAM-06-ShallowBeach":
+                        cam.transform.position = new Vector3(56.3f, 1.75f, -21.5f);
+                        cam.transform.eulerAngles = new Vector3(7.0f, 321.0f, 0f);
+                        cam.fieldOfView = 49f;
+                        break;
                     default: // CAM-04-CoastalHero
                         cam.transform.position = new Vector3(53.2f, 5.2f, -23.8f);
                         cam.transform.eulerAngles = new Vector3(14.2f, 336.0f, 0f);
