@@ -239,7 +239,7 @@ Shader "Water/Coastal Surface"
                     float filmGGX = DV_SmithJointGGX(ndoth, ndotl, ndotv, filmRoughness);
                     float3 filmLighting = light.color * (light.distanceAttenuation * light.shadowAttenuation * ndotl)
                         * (filmGGX * reflectance);
-                    return baseLighting * (1.0 - reflectance) + filmLighting;
+                    baseLighting = baseLighting * (1.0 - reflectance) + filmLighting;
                 }
 
                 return baseLighting;

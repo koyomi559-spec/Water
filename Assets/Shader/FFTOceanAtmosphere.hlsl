@@ -320,13 +320,13 @@ half3 InvertOceanAerialFog(half3 foggedColor, half totalTransmittance, half3 tot
 half3 SampleAtmosphereSkyWithSun(float3 ray, OceanAtmosphere atmosphere, float3 sunDirection,
                                  half3 sunColor, half glowStrength)
 {
-    half3 legacyResult = SampleLegacyAtmosphereSkyWithSun(ray, atmosphere, sunDirection, sunColor, glowStrength);
+    half3 result = SampleLegacyAtmosphereSkyWithSun(ray, atmosphere, sunDirection, sunColor, glowStrength);
     half physWeight = GetOceanPhysicalAtmosphereWeight();
     UNITY_BRANCH
     if (physWeight > 0.0001h)
-        return lerp(legacyResult, SampleOceanSkyViewLut(ray, ResolveOceanPhysicalSunDirection(sunDirection)),
-                    physWeight);
-    return legacyResult;
+        result = lerp(result, SampleOceanSkyViewLut(ray, ResolveOceanPhysicalSunDirection(sunDirection)),
+                      physWeight);
+    return result;
 }
 
 // 与天空盒同源的远雾：雾目标色叠加水平化视线方向上的太阳大气散射，保证太阳下方海平线无色差。
@@ -367,22 +367,32 @@ half3 EvaluateAtmosphereFogWithSun(half3 color, float distanceWS, float3 rayToSu
     half mistTrans, totalTrans;
     half3 mistInscatter, totalInscatter;
     EvaluateOceanSeaMistFroxel(positionWS, distanceWS, mistTrans, mistInscatter);
+    half3 result;
     UNITY_BRANCH
     if (OceanSeaMistDebugEnabled())
-        return EvaluateOceanSeaMistDebug(mistTrans, mistInscatter);
-
-    half3 fogTarget;
-    float fog;
-    EvaluateOceanLegacyFogWithSunTerms(distanceWS, rayToSurface, atmosphere, sunDirection, sunColor, glowStrength,
-        fogTarget, fog);
-    half physWeight = GetOceanPhysicalAtmosphereWeight();
-    UNITY_BRANCH
-    if (physWeight <= 0.0001h && mistTrans == 1.0h && all(mistInscatter == 0.0h))
-        return lerp(color, fogTarget, (half)fog);
-
-    ResolveOceanFogWithSunTerms(positionWS, distanceWS, rayToSurface, sunDirection, fogTarget, fog,
-        physWeight, mistTrans, mistInscatter, totalTrans, totalInscatter);
-    return ApplyOceanAerialFog(color, totalTrans, totalInscatter);
+    {
+        result = EvaluateOceanSeaMistDebug(mistTrans, mistInscatter);
+    }
+    else
+    {
+        half3 fogTarget;
+        float fog;
+        EvaluateOceanLegacyFogWithSunTerms(distanceWS, rayToSurface, atmosphere, sunDirection, sunColor, glowStrength,
+            fogTarget, fog);
+        half physWeight = GetOceanPhysicalAtmosphereWeight();
+        UNITY_BRANCH
+        if (physWeight <= 0.0001h && mistTrans == 1.0h && all(mistInscatter == 0.0h))
+        {
+            result = lerp(color, fogTarget, (half)fog);
+        }
+        else
+        {
+            ResolveOceanFogWithSunTerms(positionWS, distanceWS, rayToSurface, sunDirection, fogTarget, fog,
+                physWeight, mistTrans, mistInscatter, totalTrans, totalInscatter);
+            result = ApplyOceanAerialFog(color, totalTrans, totalInscatter);
+        }
+    }
+    return result;
 }
 
 half3 UnapplyAtmosphereFogWithSun(half3 foggedColor, float distanceWS, float3 rayToSurface,
@@ -399,10 +409,16 @@ half3 UnapplyAtmosphereFogWithSun(half3 foggedColor, float distanceWS, float3 ra
     half physWeight = GetOceanPhysicalAtmosphereWeight();
     UNITY_BRANCH
     if (physWeight <= 0.0001h && mistTrans == 1.0h && all(mistInscatter == 0.0h))
-        return max(0.0h, (foggedColor - fogTarget * (half)fog) * (half)rcp(max(0.15, 1.0 - fog)));
-
-    ResolveOceanFogWithSunTerms(positionWS, distanceWS, rayToSurface, sunDirection, fogTarget, fog,
-        physWeight, mistTrans, mistInscatter, totalTrans, totalInscatter);
+    {
+        foggedColor = max(0.0h, (foggedColor - fogTarget * (half)fog) * (half)rcp(max(0.15, 1.0 - fog)));
+        totalTrans = 1.0h;
+        totalInscatter = 0.0h;
+    }
+    else
+    {
+        ResolveOceanFogWithSunTerms(positionWS, distanceWS, rayToSurface, sunDirection, fogTarget, fog,
+            physWeight, mistTrans, mistInscatter, totalTrans, totalInscatter);
+    }
     return InvertOceanAerialFog(foggedColor, totalTrans, totalInscatter);
 }
 
@@ -592,20 +608,25 @@ float3 ProjectOceanCloudShadow(float3 positionWS)
 
 half SampleOceanCloudShadowTransmittance(float3 positionWS, float3 sunDirection)
 {
+    half result = 1.0h;
     UNITY_BRANCH
     if (_OceanCloudShadowParams.y > 0.5)
     {
         float3 projection = ProjectOceanCloudShadow(positionWS);
         float2 edge = min(projection.xy, 1.0 - projection.xy);
         float edgeDistance = min(edge.x, edge.y);
-        if (edgeDistance <= 0.0 || projection.z < 0.0 || projection.z > 1.0)
-            return 1.0h;
-
-        half transmittance = SAMPLE_TEXTURE2D_LOD(_OceanCloudShadowMap, sampler_LinearClamp, projection.xy, 0).r;
-        half strength = saturate((half)_OceanCloudShadowParams.x) * (half)smoothstep(0.0, 0.08, edgeDistance);
-        return lerp(1.0h, saturate(transmittance), strength);
+        if (edgeDistance > 0.0 && projection.z >= 0.0 && projection.z <= 1.0)
+        {
+            half transmittance = SAMPLE_TEXTURE2D_LOD(_OceanCloudShadowMap, sampler_LinearClamp, projection.xy, 0).r;
+            half strength = saturate((half)_OceanCloudShadowParams.x) * (half)smoothstep(0.0, 0.08, edgeDistance);
+            result = lerp(1.0h, saturate(transmittance), strength);
+        }
     }
-    return EvaluateProceduralCloudTransmittance(positionWS, sunDirection, ResolveOceanClouds());
+    else
+    {
+        result = EvaluateProceduralCloudTransmittance(positionWS, sunDirection, ResolveOceanClouds());
+    }
+    return result;
 }
 
 half3 SampleAtmosphereSkyWithSunAndClouds(float3 originWS, float3 ray, OceanAtmosphere atmosphere,
