@@ -130,28 +130,32 @@ namespace Water.Ocean
             var cam = Camera.main;
             if (cam != null)
             {
-                cam.fieldOfView = 60f;
                 switch (cameraId)
                 {
                     case "CAM-01-CloseBuoy":
-                        cam.transform.position = new Vector3(5.0f, 3.0f, 4.5f);
-                        cam.transform.eulerAngles = new Vector3(17.564f, 42.709f, 0f);
+                        cam.transform.position = new Vector3(4.2f, 2.7f, 1.1f);
+                        cam.transform.eulerAngles = new Vector3(8.5f, 14.5f, 0f);
+                        cam.fieldOfView = 49f;
                         break;
                     case "CAM-02-MidSunPath":
-                        cam.transform.position = new Vector3(0.0f, 5.4f, -16.0f);
-                        cam.transform.eulerAngles = new Vector3(10.0f, 0.0f, 0f);
+                        cam.transform.position = new Vector3(18.5f, 6.2f, -13.5f);
+                        cam.transform.eulerAngles = new Vector3(9.5f, 351.0f, 0f);
+                        cam.fieldOfView = 46f;
                         break;
                     case "CAM-03-HorizonLOD":
-                        cam.transform.position = new Vector3(-8.0f, 14.0f, -34.0f);
-                        cam.transform.eulerAngles = new Vector3(8.0f, 342.0f, 0f);
+                        cam.transform.position = new Vector3(-15.0f, 13.0f, -34.0f);
+                        cam.transform.eulerAngles = new Vector3(6.2f, 356.5f, 0f);
+                        cam.fieldOfView = 52f;
                         break;
                     case "CAM-05-CrystalCove":
-                        cam.transform.position = new Vector3(56.8f, 3.6f, -23.2f);
-                        cam.transform.eulerAngles = new Vector3(10.79f, 316.0f, 0f);
+                        cam.transform.position = new Vector3(54.8f, 2.9f, -20.4f);
+                        cam.transform.eulerAngles = new Vector3(10.0f, 322.5f, 0f);
+                        cam.fieldOfView = 48f;
                         break;
                     default: // CAM-04-CoastalHero
-                        cam.transform.position = new Vector3(56.0f, 6.2f, -31.0f);
-                        cam.transform.eulerAngles = new Vector3(12.5f, 322.0f, 0f);
+                        cam.transform.position = new Vector3(53.2f, 5.2f, -23.8f);
+                        cam.transform.eulerAngles = new Vector3(14.2f, 336.0f, 0f);
+                        cam.fieldOfView = 54f;
                         break;
                 }
             }

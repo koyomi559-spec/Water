@@ -6814,8 +6814,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 898285677}
   serializedVersion: 2
-  m_LocalRotation: {x: -0.10293566, y: 0.32363304, z: -0.035443585, w: -0.9398988}
-  m_LocalPosition: {x: 56, y: 6.2, z: -31}
+  m_LocalRotation: {x: -0.12090049, y: 0.20631735, z: -0.025698181, w: -0.97064716}
+  m_LocalPosition: {x: 53.2, y: 5.2, z: -23.8}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -7210,7 +7210,7 @@ Camera:
     height: 1
   near clip plane: 0.3
   far clip plane: 1000
-  field of view: 60
+  field of view: 46
   orthographic: 0
   orthographic size: 5
   m_Depth: -1
@@ -7236,8 +7236,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 961739749}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.08715574, y: 0, z: 0, w: 0.9961947}
-  m_LocalPosition: {x: 0, y: 5.4, z: -16}
+  m_LocalRotation: {x: -0.08255294, y: 0.078189574, z: -0.006497052, w: -0.9934935}
+  m_LocalPosition: {x: 18.5, y: 6.2, z: -13.5}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -13171,25 +13171,25 @@ MonoBehaviour:
     useGlobalOceanWind: 1
     cloudWindShear: 12
   crystalShallows:
-    sunPitchDegrees: 44
-    sunYawDegrees: 232
-    sunColor: {r: 1, g: 0.96, b: 0.9, a: 1}
-    sunIntensity: 2.45
-    horizonColor: {r: 0.66, g: 0.85, b: 0.96, a: 1}
-    zenithColor: {r: 0.08, g: 0.38, b: 0.82, a: 1}
-    fogColor: {r: 0.66, g: 0.85, b: 0.96, a: 1}
-    fogDistance: 500
+    sunPitchDegrees: 35
+    sunYawDegrees: 152
+    sunColor: {r: 0.93678933, g: 0.93877655, b: 0.9257013, a: 1}
+    sunIntensity: 2.25
+    horizonColor: {r: 0.62, g: 0.82, b: 0.94, a: 1}
+    zenithColor: {r: 0.07, g: 0.32, b: 0.72, a: 1}
+    fogColor: {r: 0.62, g: 0.82, b: 0.94, a: 1}
+    fogDistance: 520
     ambientScale: 0.82
-    ambientSkyColor: {r: 0.32, g: 0.56, b: 0.84, a: 1}
-    ambientEquatorColor: {r: 0.54, g: 0.72, b: 0.76, a: 1}
-    ambientGroundColor: {r: 0.24, g: 0.3, b: 0.32, a: 1}
+    ambientSkyColor: {r: 0.15778208, g: 0.39936352, b: 0.80272675, a: 1}
+    ambientEquatorColor: {r: 0.6693775, g: 1.2670059, b: 1.6872476, a: 1}
+    ambientGroundColor: {r: 0.09371285, g: 0.29141137, b: 0.53991926, a: 1}
     cloudWeight: 1
-    cloudCoverage: 0.16
-    cloudDensity: 0.85
+    cloudCoverage: 0.32
+    cloudDensity: 0.95
     cloudAltitude: 1400
-    cloudScale: 0.0005
+    cloudScale: 0.0009
     cloudSoftness: 0.22
-    cloudShadowStrength: 0.3
+    cloudShadowStrength: 0.38
     cloudSilverLining: 0.82
     cloudDetailWarp: 0.32
     cloudHorizonFade: 0.82
@@ -13204,19 +13204,19 @@ MonoBehaviour:
     mieAnisotropy: 0.72
     ozoneScale: 0.55
     atmosphereExposure: 6.2
-    seaSaltFogDensity: 0.001
+    seaSaltFogDensity: 0.0012
     seaSaltFogHeightFalloff: 0.042
     sunDiskIntensity: 18
-    skyTint: {r: 0.88, g: 0.99, b: 1.06, a: 1}
+    skyTint: {r: 0.84, g: 0.98, b: 1.06, a: 1}
     nightSkyColor: {r: 0.008, g: 0.015, b: 0.032, a: 1}
-    sunArtisticTint: {r: 1.06, g: 1.04, b: 1.01, a: 1}
+    sunArtisticTint: {r: 1.02, g: 1.14, b: 1.38, a: 1}
     volumetricCloudWeight: 1
     cloudLayerBottomAltitude: 1600
     cloudLayerThickness: 1800
     cloudType: 0.42
     cloudDetailErosion: 0.36
-    cirrusCoverage: 0.36
-    cirrusDensity: 0.45
+    cirrusCoverage: 0.46
+    cirrusDensity: 0.58
     cirrusAltitude: 9000
     cirrusScale: 0.0002
     cloudPowderStrength: 0.4
@@ -19096,8 +19096,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2113487485}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.08717547, y: -0.37297648, z: 0.035224408, w: 0.9230646}
-  m_LocalPosition: {x: 56.8, y: 3.6, z: -23.2}
+  m_LocalRotation: {x: -0.082530394, y: 0.32021627, z: -0.028015291, w: -0.94332683}
+  m_LocalPosition: {x: 54.8, y: 2.9, z: -20.4}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []

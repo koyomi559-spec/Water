@@ -79,8 +79,8 @@ namespace Water.Editor
                 CreateProxy("LighthouseBody", headland, towerBase, tower, stone);
                 CreateProxy("LighthouseLantern", headland, towerBase, lantern, lamp);
 
-                Transform anchor = CreateNode("CAM-04-CoastalHero_Anchor", root, new Vector3(56f, 6.2f, -31f));
-                anchor.localRotation = Quaternion.Euler(12.5f, 322f, 0f);
+                Transform anchor = CreateNode("CAM-04-CoastalHero_Anchor", root, new Vector3(53.2f, 5.2f, -23.8f));
+                anchor.localRotation = Quaternion.Euler(14.2f, 336.0f, 0f);
 
                 foreach (GameObject oldRoot in oldRoots)
                 {
