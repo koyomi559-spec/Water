@@ -352,6 +352,7 @@ Shader "Water/FFT Ocean"
 
             float SampleDynamicWaveHeight(float2 worldXZ)
             {
+                float result = 0.0;
                 UNITY_BRANCH
                 if (_OceanDynamicWaveParams.x > 0.5 && _OceanDynamicWaveParams.y > 0.001
                     && _DynamicWaveHeightStrength > 0.001)
@@ -359,10 +360,10 @@ Shader "Water/FFT Ocean"
                     float2 uv = (worldXZ - _OceanDynamicWaveBounds.xy) * _OceanDynamicWaveBounds.zw;
                     float fade = DynamicWaveDomainFade(uv);
                     if (fade > 0.0)
-                        return SAMPLE_TEXTURE2D_LOD(_OceanDynamicWaveTex, sampler_LinearClamp, uv, 0).r
+                        result = SAMPLE_TEXTURE2D_LOD(_OceanDynamicWaveTex, sampler_LinearClamp, uv, 0).r
                             * (_OceanDynamicWaveParams.y * _DynamicWaveHeightStrength * fade);
                 }
-                return 0.0;
+                return result;
             }
 
             // 顶点着色器：将径向网格平移至相机下方，按局部顶点间距选取 Mip 采样四层位移并推动海面顶点。
@@ -668,6 +669,7 @@ Shader "Water/FFT Ocean"
 
             float4 SampleDynamicWaveField(float2 worldXZ, out float domainFade)
             {
+                float4 result = 0.0;
                 domainFade = 0.0;
                 UNITY_BRANCH
                 if (_OceanDynamicWaveParams.x > 0.5)
@@ -675,9 +677,9 @@ Shader "Water/FFT Ocean"
                     float2 uv = (worldXZ - _OceanDynamicWaveBounds.xy) * _OceanDynamicWaveBounds.zw;
                     domainFade = DynamicWaveDomainFade(uv);
                     if (domainFade > 0.0)
-                        return SAMPLE_TEXTURE2D_LOD(_OceanDynamicWaveTex, sampler_LinearClamp, uv, 0);
+                        result = SAMPLE_TEXTURE2D_LOD(_OceanDynamicWaveTex, sampler_LinearClamp, uv, 0);
                 }
-                return 0.0;
+                return result;
             }
 
             // 接触带由未扰动的场景深度定位，用世界空间竖直水深决定实际宽度。
@@ -702,20 +704,29 @@ Shader "Water/FFT Ocean"
             };
 
             #if defined(_OCEAN_FOAM_DETAIL)
-            float4 SampleFoamDetailPattern(float2 restXZ, float2 macroSlope)
+            float4 SampleFoamDetailPattern(float2 restXZ, float2 restDx, float2 restDy, float2 macroSlope,
+                float2 macroSlopeDx, float2 macroSlopeDy)
             {
                 float2 windDir = ResolveOceanWindDirectionXZ();
                 float2 drift = windDir * (OceanSimulationTime() * _FoamFlowSpeed);
                 float stretch = max(1.0, _FoamWindDirection.z);
                 float stretchWeight = (1.0 - rcp(stretch)) * saturate(_FoamWindDirection.w);
                 float2 warpedUV = restXZ * _FoamDetailTiling + macroSlope * _FoamSlopeWarp;
+                float2 warpedDx = restDx * _FoamDetailTiling + macroSlopeDx * _FoamSlopeWarp;
+                float2 warpedDy = restDy * _FoamDetailTiling + macroSlopeDy * _FoamSlopeWarp;
                 float2 streakUV = warpedUV - windDir * (dot(warpedUV, windDir) * stretchWeight);
+                float2 streakDx = warpedDx - windDir * (dot(warpedDx, windDir) * stretchWeight);
+                float2 streakDy = warpedDy - windDir * (dot(warpedDy, windDir) * stretchWeight);
                 float2 uvA = streakUV - drift;
                 float2x2 rotation = float2x2(0.798636, -0.601815, 0.601815, 0.798636);
                 float2 isoUV = restXZ * _FoamDetailTiling + macroSlope * (_FoamSlopeWarp * 0.65);
+                float2 isoDx = restDx * _FoamDetailTiling + macroSlopeDx * (_FoamSlopeWarp * 0.65);
+                float2 isoDy = restDy * _FoamDetailTiling + macroSlopeDy * (_FoamSlopeWarp * 0.65);
                 float2 uvB = mul(rotation, isoUV * 2.37 - drift * 0.55) + float2(13.7, 29.3);
-                float4 sampleA = SAMPLE_TEXTURE2D(_FoamDetailTex, sampler_FoamDetailTex, uvA).rgba;
-                float4 sampleB = SAMPLE_TEXTURE2D(_FoamDetailTex, sampler_FoamDetailTex, uvB).rgba;
+                float2 uvBDx = mul(rotation, isoDx * 2.37);
+                float2 uvBDy = mul(rotation, isoDy * 2.37);
+                float4 sampleA = SAMPLE_TEXTURE2D_GRAD(_FoamDetailTex, sampler_FoamDetailTex, uvA, streakDx, streakDy).rgba;
+                float4 sampleB = SAMPLE_TEXTURE2D_GRAD(_FoamDetailTex, sampler_FoamDetailTex, uvB, uvBDx, uvBDy).rgba;
                 float thickCore = saturate(max(sampleA.r, sampleB.r * 0.85) * 0.72 + sampleA.r * sampleB.r * 0.55);
                 float laceWeb = saturate(max(sampleA.g * 0.92, sampleB.g * 0.88));
                 float microBubble = saturate(sampleA.b * 0.55 + sampleB.b * 0.65);
@@ -725,59 +736,68 @@ Shader "Water/FFT Ocean"
             #endif
 
             OceanFoamLayers EvaluateFoamLayers(float rawWaveFoam, float rawContactFoam, float wakeBubbleMask, float2 restXZ,
-                float2 macroSlope, float distanceWS)
+                float2 restDx, float2 restDy, float2 macroSlope, float2 macroSlopeDx, float2 macroSlopeDy, float distanceWS)
             {
-                OceanFoamLayers layers;
+                OceanFoamLayers layers = (OceanFoamLayers)0;
                 float rawTotalFoam = saturate(max(rawWaveFoam, rawContactFoam)
                     + min(rawWaveFoam, rawContactFoam) * 0.35);
                 float capThreshold = clamp(_FoamCapThreshold, 0.1, 0.92);
-                float waveCap = smoothstep(capThreshold - 0.12, min(0.98, capThreshold + 0.36), rawWaveFoam);
-                float innerContactCollar = smoothstep(0.18, 0.68, rawContactFoam);
-
-                float wakeCloud = wakeBubbleMask;
-                float churnEnvelope = smoothstep(0.08, 0.78, rawTotalFoam);
             #if defined(_OCEAN_FOAM_DETAIL)
-                float4 detail = SampleFoamDetailPattern(restXZ, macroSlope);
-                float thickCore = detail.r;
-                float laceWeb = detail.g;
-                float microBubble = detail.b;
-                float heightTex = detail.a;
-                float detailErosionFade = _FoamDetailStrength * exp(-distanceWS / 200.0);
-
-                wakeCloud *= lerp(0.34, 1.0, smoothstep(0.15, 0.85, microBubble * 0.60 + laceWeb * 0.40));
-                float churnCloud = smoothstep(0.18, 0.85, microBubble * 0.70 + thickCore * 0.30);
-                layers.churnMask = saturate(churnEnvelope * lerp(1.0, churnCloud, detailErosionFade * 0.85)
-                    * _FoamChurnStrength);
-
-                float laceDensity = saturate(rawTotalFoam * 1.15);
-                float lacePattern = lerp(microBubble * 0.85, laceWeb, smoothstep(0.10, 0.50, laceDensity));
-                float laceThreshold = lerp(0.88, 0.14, pow(laceDensity, 0.85));
-                float laceSoft = max(0.02, _FoamEdgeSoftness * 0.55);
-                float laceErosion = smoothstep(laceThreshold - laceSoft, laceThreshold + laceSoft, lacePattern)
-                    * smoothstep(0.02, 0.14, laceDensity);
-                layers.laceMask = saturate(lerp(smoothstep(0.12, 0.70, laceDensity) * 0.75, laceErosion, detailErosionFade)
-                    * _FoamLaceStrength);
-
-                float rawCap = saturate(max(waveCap, innerContactCollar));
-                float coreThreshold = lerp(0.86, 0.16, rawCap);
-                float capErosion = smoothstep(coreThreshold - laceSoft, coreThreshold + laceSoft, thickCore)
-                    * smoothstep(0.04, 0.25, rawCap);
-                float tightWaterline = smoothstep(0.42, 0.80, rawContactFoam)
-                    * smoothstep(0.12, 0.58, thickCore * 0.65 + laceWeb * 0.35);
-                layers.capMask = saturate(max(lerp(rawCap * 0.88, capErosion, detailErosionFade), tightWaterline));
-
-                float foamHeightPresence = saturate(0.45 * smoothstep(0.05, 0.65, layers.laceMask)
-                    + 0.85 * smoothstep(0.05, 0.55, layers.capMask));
-                layers.heightField = saturate(heightTex * foamHeightPresence + 0.35 * layers.capMask);
+                bool hasFoam = rawTotalFoam > 0.015 || wakeBubbleMask > 0.0 || rawWaveFoam > capThreshold - 0.12;
             #else
-                layers.churnMask = saturate(churnEnvelope * _FoamChurnStrength);
-                layers.laceMask = saturate(rawTotalFoam * _FoamLaceStrength);
-                layers.capMask = max(waveCap * 0.88, innerContactCollar);
-                layers.heightField = layers.capMask;
+                bool hasFoam = rawTotalFoam > 0.0 || wakeBubbleMask > 0.0;
             #endif
-                layers.churnMask = max(layers.churnMask, saturate(wakeCloud * _FoamChurnStrength));
-                layers.wakeWhisp = 0.13 * wakeCloud;
-                layers.finalFoam = saturate(max(max(layers.capMask, layers.laceMask * 0.78), layers.churnMask * 0.45));
+                UNITY_BRANCH
+                if (hasFoam)
+                {
+                    float waveCap = smoothstep(capThreshold - 0.12, min(0.98, capThreshold + 0.36), rawWaveFoam);
+                    float innerContactCollar = smoothstep(0.18, 0.68, rawContactFoam);
+
+                    float wakeCloud = wakeBubbleMask;
+                    float churnEnvelope = smoothstep(0.08, 0.78, rawTotalFoam);
+                #if defined(_OCEAN_FOAM_DETAIL)
+                    float4 detail = SampleFoamDetailPattern(restXZ, restDx, restDy, macroSlope, macroSlopeDx, macroSlopeDy);
+                    float thickCore = detail.r;
+                    float laceWeb = detail.g;
+                    float microBubble = detail.b;
+                    float heightTex = detail.a;
+                    float detailErosionFade = _FoamDetailStrength * exp(-distanceWS / 200.0);
+
+                    wakeCloud *= lerp(0.34, 1.0, smoothstep(0.15, 0.85, microBubble * 0.60 + laceWeb * 0.40));
+                    float churnCloud = smoothstep(0.18, 0.85, microBubble * 0.70 + thickCore * 0.30);
+                    layers.churnMask = saturate(churnEnvelope * lerp(1.0, churnCloud, detailErosionFade * 0.85)
+                        * _FoamChurnStrength);
+
+                    float laceDensity = saturate(rawTotalFoam * 1.15);
+                    float lacePattern = lerp(microBubble * 0.85, laceWeb, smoothstep(0.10, 0.50, laceDensity));
+                    float laceThreshold = lerp(0.88, 0.14, pow(laceDensity, 0.85));
+                    float laceSoft = max(0.02, _FoamEdgeSoftness * 0.55);
+                    float laceErosion = smoothstep(laceThreshold - laceSoft, laceThreshold + laceSoft, lacePattern)
+                        * smoothstep(0.02, 0.14, laceDensity);
+                    layers.laceMask = saturate(lerp(smoothstep(0.12, 0.70, laceDensity) * 0.75, laceErosion, detailErosionFade)
+                        * _FoamLaceStrength);
+
+                    float rawCap = saturate(max(waveCap, innerContactCollar));
+                    float coreThreshold = lerp(0.86, 0.16, rawCap);
+                    float capErosion = smoothstep(coreThreshold - laceSoft, coreThreshold + laceSoft, thickCore)
+                        * smoothstep(0.04, 0.25, rawCap);
+                    float tightWaterline = smoothstep(0.42, 0.80, rawContactFoam)
+                        * smoothstep(0.12, 0.58, thickCore * 0.65 + laceWeb * 0.35);
+                    layers.capMask = saturate(max(lerp(rawCap * 0.88, capErosion, detailErosionFade), tightWaterline));
+
+                    float foamHeightPresence = saturate(0.45 * smoothstep(0.05, 0.65, layers.laceMask)
+                        + 0.85 * smoothstep(0.05, 0.55, layers.capMask));
+                    layers.heightField = saturate(heightTex * foamHeightPresence + 0.35 * layers.capMask);
+                #else
+                    layers.churnMask = saturate(churnEnvelope * _FoamChurnStrength);
+                    layers.laceMask = saturate(rawTotalFoam * _FoamLaceStrength);
+                    layers.capMask = max(waveCap * 0.88, innerContactCollar);
+                    layers.heightField = layers.capMask;
+                #endif
+                    layers.churnMask = max(layers.churnMask, saturate(wakeCloud * _FoamChurnStrength));
+                    layers.wakeWhisp = 0.13 * wakeCloud;
+                    layers.finalFoam = saturate(max(max(layers.capMask, layers.laceMask * 0.78), layers.churnMask * 0.45));
+                }
                 return layers;
             }
 
@@ -1184,30 +1204,35 @@ Shader "Water/FFT Ocean"
                     + directSpecular * (1.0 - surfaceFoamMask * 0.85);
 
                 // 蕾丝薄边透射暖光，厚白帽由高度场调制自身遮蔽。
-                float foamNdotL = dot(foamNormal, sun.direction);
-                float foamNl = saturate(foamNdotL);
-                float foamWrap = saturate((foamNdotL + 0.35) / 1.35);
-                float foamDiffuse = lerp(foamNl, foamWrap, 0.35);
-                float3 capDirect = foamSunTint * (sunUp * lerp(_FoamShadowFloor * 0.75, 1.0,
-                    directSunVis * lerp(_FoamShadowFloor, 1.0, foamDiffuse)));
-                float3 surfaceFoamLight = _FoamColor.rgb * (capDirect + foamAmbient);
-                float capEdge = 4.0 * foamLayers.capMask * (1.0 - foamLayers.capMask);
-                float thinEdgeMask = saturate(foamLayers.laceMask + capEdge) * (1.0 - foamLayers.capMask);
-                float forwardScatter = pow(saturate(dot(-view, sun.direction)), 4.0);
-                float3 edgeBacklight = thinEdgeMask * forwardScatter * _FoamBacklightWarmth * foamSunVisibility
-                    * sun.color * float3(1.06, 0.99, 0.88);
-                float3 halfVec = SafeNormalize(view + sun.direction);
-                float3 wetSheen = pow(saturate(dot(foamNormal, halfVec)), 28.0) * foamNl
-                    * foamSunVisibility * _FoamWetSpecular * 0.45 * sun.color;
-
-                float capRelief = lerp(0.72, 1.10, saturate(foamLayers.heightField));
-                float laceRelief = lerp(0.86, 1.04, saturate(foamLayers.heightField));
-                water = lerp(water, surfaceFoamLight, foamLayers.wakeWhisp);
-                water = lerp(water, surfaceFoamLight * laceRelief + wetSheen * 0.6, foamLayers.laceMask);
-                water = lerp(water, surfaceFoamLight * capRelief + wetSheen, foamLayers.capMask);
-                float3 litSplash = _FoamColor.rgb * (capDirect * 0.75 + foamAmbient * 1.15);
                 float rainSplashMask = saturate(rainSplashCrown) * (1.0 - surfaceFoamMask);
-                return water + edgeBacklight + litSplash * rainSplashMask;
+                UNITY_BRANCH
+                if (surfaceFoamMask > 0.0 || foamLayers.wakeWhisp > 0.0 || rainSplashMask > 0.0)
+                {
+                    float foamNdotL = dot(foamNormal, sun.direction);
+                    float foamNl = saturate(foamNdotL);
+                    float foamWrap = saturate((foamNdotL + 0.35) / 1.35);
+                    float foamDiffuse = lerp(foamNl, foamWrap, 0.35);
+                    float3 capDirect = foamSunTint * (sunUp * lerp(_FoamShadowFloor * 0.75, 1.0,
+                        directSunVis * lerp(_FoamShadowFloor, 1.0, foamDiffuse)));
+                    float3 surfaceFoamLight = _FoamColor.rgb * (capDirect + foamAmbient);
+                    float capEdge = 4.0 * foamLayers.capMask * (1.0 - foamLayers.capMask);
+                    float thinEdgeMask = saturate(foamLayers.laceMask + capEdge) * (1.0 - foamLayers.capMask);
+                    float forwardScatter = pow(saturate(dot(-view, sun.direction)), 4.0);
+                    float3 edgeBacklight = thinEdgeMask * forwardScatter * _FoamBacklightWarmth * foamSunVisibility
+                        * sun.color * float3(1.06, 0.99, 0.88);
+                    float3 halfVec = SafeNormalize(view + sun.direction);
+                    float3 wetSheen = pow(saturate(dot(foamNormal, halfVec)), 28.0) * foamNl
+                        * foamSunVisibility * _FoamWetSpecular * 0.45 * sun.color;
+
+                    float capRelief = lerp(0.72, 1.10, saturate(foamLayers.heightField));
+                    float laceRelief = lerp(0.86, 1.04, saturate(foamLayers.heightField));
+                    water = lerp(water, surfaceFoamLight, foamLayers.wakeWhisp);
+                    water = lerp(water, surfaceFoamLight * laceRelief + wetSheen * 0.6, foamLayers.laceMask);
+                    water = lerp(water, surfaceFoamLight * capRelief + wetSheen, foamLayers.capMask);
+                    float3 litSplash = _FoamColor.rgb * (capDirect * 0.75 + foamAmbient * 1.15);
+                    water += edgeBacklight + litSplash * rainSplashMask;
+                }
+                return water;
             #endif
             }
 
@@ -1279,9 +1304,11 @@ Shader "Water/FFT Ocean"
                 float contactDepth = coastalDepthMask > 0.01
                     ? min(sceneVerticalDepth, max(0.0, coastalWaterDepth + input.waveMetrics.x))
                     : sceneVerticalDepth;
+                float2 macroSlopeDx = ddx(macroSlope);
+                float2 macroSlopeDy = ddy(macroSlope);
                 float rawContactFoam = EvaluateRawContactFoam(sceneDepth, depthGap, contactDepth, rawWaveFoam, macroSlope);
                 OceanFoamLayers foamLayers = EvaluateFoamLayers(rawWaveFoam, rawContactFoam, wakeBubbleMask,
-                    input.restPosition, macroSlope, distanceWS);
+                    input.restPosition, restDx, restDy, macroSlope, macroSlopeDx, macroSlopeDy, distanceWS);
                 float finalFoam = foamLayers.finalFoam;
 
                 // Mikkelsen surface gradient; evaluate before per-pixel rain and debug branches.
