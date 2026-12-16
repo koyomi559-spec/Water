@@ -78,7 +78,7 @@ Material:
     - _CapillarySpeed: 0.45
     - _CapillaryTiling: 3.2
     - _CapillaryTroughDamp: 0.55
-    - _CausticsChromaticSplit: 0.01
+    - _CausticsChromaticSplit: 0.0035
     - _CausticsDepthFade: 3.8
     - _CausticsDistance: 65
     - _CausticsScale: 0.65

@@ -1079,7 +1079,9 @@ Shader "Water/FFT Ocean"
                     float distFade = exp(-distanceWS / max(5.0, _CausticsDistance));
                     float foamBlock = 1.0 - saturate(foam * 1.35);
                     float sunUp = smoothstep(0.02, 0.18, sunDir.y);
-                    weight = floorShadow * sunUp * shallowEntry * belowSurfaceMask
+                    // 焦散依赖准直直射日光：厚云阴天下太阳漫散射，焦散必须平滑熄灭（V-08）。
+                    float directSunCoherence = smoothstep(0.35, 0.85, cloudVisibility);
+                    weight = floorShadow * sunUp * directSunCoherence * shallowEntry * belowSurfaceMask
                         * depthAtten * distFade * foamBlock * facingWeight;
 
                     UNITY_BRANCH
@@ -1087,7 +1089,8 @@ Shader "Water/FFT Ocean"
                     {
                         float2 drift = ResolveOceanWindDirectionXZ() * (OceanSimulationTime() * _CausticsSpeed * 0.08);
                         float2 uv = ProjectCausticsUV(floorPosWS, refractedSun, verticalDepth, macroSlope);
-                        float2 primaryUV = uv + drift;
+                        // 统一焦散主层漂移方向为 +wind，与海浪传播及泡沫平流一致（C-63）。
+                        float2 primaryUV = uv - drift;
                         float2 splitDir = normalize(refractedSun.xz + float2(1e-4, 0.0));
                         float2 split = splitDir * (_CausticsChromaticSplit * saturate(verticalDepth / 0.85)
                             * rcp(1.0 + uvFilter * 4.0));
@@ -1120,7 +1123,8 @@ Shader "Water/FFT Ocean"
                 float3 view, float foam, float rainSplashCrown, float distanceWS,
             #if defined(_OCEAN_REFRACTION)
                 float3 refractedColor, half3 transmittance, half3 causticsRGB,
-                half3 sunTransmittance, float verticalDepth, float shallowMask, float causticsWeight,
+                half3 sunTransmittance, float verticalDepth, float shallowMask, float shallowScatterMask,
+                float hullOcclusion, float causticsWeight,
             #endif
                 float slopeVariance, Light sun, half cloudVisibility, float directVisibility, OceanAtmosphere atmosphere)
             {
@@ -1188,12 +1192,17 @@ Shader "Water/FFT Ocean"
                     * (_ViewScatter * 0.65 + _LightScatter * 0.35)
                     + macroAmbientSH * (_AmbientScatter * atmosphere.ambientScale * troughSkyAO);
                 float3 shallowBody = _ShallowScatterColor.rgb * shallowLighting;
-                float shallowToDeep = 1.0 - exp(-verticalDepth / max(0.5, _ShallowScatterDepth));
-                deepBody = lerp(deepBody, lerp(shallowBody, deepBody, shallowToDeep), shallowMask);
+                float scatterDepth = verticalDepth > 0.001 ? verticalDepth : 4.2;
+                float shallowToDeep = 1.0 - exp(-scatterDepth / max(0.5, _ShallowScatterDepth));
+                // 浅滩散射仅作用于真实海岸浅水区（shallowScatterMask），并由连续 SDF 过渡平滑海湾口陡坎（V-03 / V-04）。
+                deepBody = lerp(deepBody, lerp(shallowBody, deepBody, shallowToDeep), shallowScatterMask);
+                deepBody *= hullOcclusion;
 
                 float3 sunLitRefracted = refractedColor * sunTransmittance;
-                float3 fluxGain = clamp(1.0 + (causticsRGB - 0.85) * (_CausticsStrength * 1.25), 0.62, 2.8);
+                // 以均值 1.0 为中心做能量守恒焦散增益，消除旧版 -0.85 导致的浅水底整体发亮（C-63 / V-08）。
+                float3 fluxGain = clamp(1.0 + (causticsRGB - 1.0) * (_CausticsStrength * 0.95), 0.68, 2.35);
                 float3 litRefracted = sunLitRefracted * lerp(1.0, fluxGain, causticsWeight);
+                litRefracted *= hullOcclusion;
                 float3 underwater = litRefracted * transmittance + deepBody * (1.0 - transmittance) + crestSSS;
             #else
                 float3 underwater = deepBody + crestSSS;
@@ -1273,6 +1282,7 @@ Shader "Water/FFT Ocean"
                 float breakerFoam = 0.0;
                 float coastalWaterDepth = 0.0;
                 float coastalDepthMask = 0.0;
+                float coastalSdf = 1e4;
                 float2 coastalInwardNormalXZ = 0.0;
             #if defined(_DEBUG_MODE_BANDLOD)
                 float3 coastalDebug = 0.0;
@@ -1288,6 +1298,7 @@ Shader "Water/FFT Ocean"
                     breakerFoam = coastalWave.breakerFoam;
                     coastalWaterDepth = max(0.0, field.waterDepth);
                     coastalDepthMask = field.domainMask;
+                    coastalSdf = field.sdf;
                     coastalInwardNormalXZ = field.inwardNormalXZ * field.domainMask;
                 #if defined(_DEBUG_MODE_BANDLOD)
                     float maxDepth = max(0.01, _OceanCoastalFieldParams.y);
@@ -1327,10 +1338,16 @@ Shader "Water/FFT Ocean"
                 float contactDepth = coastalDepthMask > 0.01
                     ? min(sceneVerticalDepth, max(0.0, coastalWaterDepth + input.waveMetrics.x))
                     : sceneVerticalDepth;
+                // 识别漂浮船体/浮标吃水区（烘焙海床显著深于当前场景深度），抑制船底假“白色三角板”接触沫并补吃水暗化（V-04）。
+                float floatingGap = coastalDepthMask > 0.01 ? max(0.0, coastalWaterDepth - sceneVerticalDepth) : 0.0;
+                float floatingHullMask = smoothstep(0.35, 1.0, floatingGap)
+                    * smoothstep(1.2, 0.05, sceneVerticalDepth)
+                    * step(0.002, depthGap);
                 float2 macroSlopeDx = ddx(macroSlope);
                 float2 macroSlopeDy = ddy(macroSlope);
                 float rawContactFoam = EvaluateRawContactFoam(sceneDepth, depthGap, contactDepth,
                     rawWaveFoam, macroSlope, input.restPosition, coastalInwardNormalXZ);
+                rawContactFoam *= lerp(1.0, 0.22, floatingHullMask);
                 OceanFoamLayers foamLayers = EvaluateFoamLayers(rawWaveFoam, rawContactFoam, wakeBubbleMask,
                     input.restPosition, restDx, restDy, macroSlope, macroSlopeDx, macroSlopeDy, distanceWS);
                 float finalFoam = foamLayers.finalFoam;
@@ -1510,8 +1527,21 @@ Shader "Water/FFT Ocean"
                 float3 extinction = (_RefractionAbsorption.rgb * 4.0) / max(0.2, _RefractionDepthScale);
                 float maxClarityDepth = max(0.2, _RefractionDepthScale) * 2.6;
                 float depthEnvelope = 1.0 - smoothstep(maxClarityDepth * 0.55, maxClarityDepth, euclideanDepth);
+                // 依据平滑烘焙的海岸场深度与距岸 SDF，在 SandSlope 网格外缘之前提前软化浅水散射与透射，
+                // 既消除浅湾深蓝硬边多边形（V-03），又阻止开阔深海浮标切入亮青浅水散射（V-04）。
+                float terrainClarityDepth = max(0.6, _RefractionDepthScale * 1.45);
+                float terrainDepthFade = 1.0 - smoothstep(terrainClarityDepth * 0.42, terrainClarityDepth, coastalWaterDepth);
+                float shoreRangeFade = 1.0 - smoothstep(13.0, 24.0, max(0.0, coastalSdf));
+                float coastalShallowFactor = lerp(1.0, terrainDepthFade * shoreRangeFade, coastalDepthMask);
+                float coveProximity = (1.0 - smoothstep(1.5, 14.0, max(0.0, coastalSdf))) * coastalDepthMask;
                 float shallowMask = validMask * skyBorderMask * depthEnvelope;
-                half3 transmittance = (half3)exp(-euclideanDepth * extinction) * (half)shallowMask;
+                float shallowScatterMask = max(shallowMask * coastalShallowFactor, coveProximity * 0.55);
+                float openSeaTurbidity = lerp(2.35, 1.0, coastalShallowFactor);
+                float floorEdgeFade = lerp(1.0, smoothstep(0.0, 0.25, coastalShallowFactor),
+                    saturate(coastalDepthMask * (1.0 - floatingHullMask)));
+                half3 transmittance = (half3)exp(-euclideanDepth * extinction * openSeaTurbidity)
+                    * (half)(shallowMask * floorEdgeFade);
+                float hullOcclusion = lerp(1.0, 0.46, floatingHullMask);
             #endif
             #if defined(_DEBUG_MODE_WORLDNORMAL)
                 UNITY_BRANCH
@@ -1712,7 +1742,7 @@ Shader "Water/FFT Ocean"
                 half3 causticsRGB = EvaluateUnderwaterCaustics(floorPosWS, floorDx, floorDy, uvFilter,
                     floorNormalApprox, safeDepth, validMask, input.positionWS, macroSlope, distanceWS, finalFoam,
                     sun, cloudVisibility, causticsWeight);
-                causticsWeight *= skyBorderMask;
+                causticsWeight *= skyBorderMask * floorEdgeFade;
             #endif
                 OceanAtmosphere atmosphere = ResolveOceanAtmosphere(_HorizonColor.rgb, _ZenithColor.rgb, _FogDistance);
             #if defined(_OCEAN_REFRACTION)
@@ -1730,7 +1760,8 @@ Shader "Water/FFT Ocean"
                 float3 water = EvaluateLitWater(input, screenUV, normal, normalDx, normalDy, planarNormal, macroNormal,
                     ssrNormal, foamLayers, foamNormal, view, foamLayers.finalFoam, rain.splashCrown, distanceWS,
             #if defined(_OCEAN_REFRACTION)
-                    refractedColor, transmittance, causticsRGB, sunTransmittance, verticalDepth, shallowMask, causticsWeight,
+                    refractedColor, transmittance, causticsRGB, sunTransmittance, verticalDepth, shallowMask,
+                    shallowScatterMask, hullOcclusion, causticsWeight,
             #endif
                     surface.slopeVariance, sun, cloudVisibility, directVisibility, atmosphere);
             #if defined(_DEBUG_MODE_SCATTERSPLIT) || defined(_DEBUG_MODE_SPECULAR)

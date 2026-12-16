@@ -111,7 +111,8 @@ OceanSSRResult EvaluateOceanSSR(float3 positionWS, float3 view, float3 ssrNormal
                                     continue;
                                 }
 
-                                float stepDelta = abs(endDepth - rayDepth);
+                                // 限制 stepDelta 上限，避免掠射角单步跨度 10~50m 过度放大 thickness 引发拖曳伪反射（C-36）。
+                                float stepDelta = min(abs(endDepth - rayDepth), max(1.5, 0.25 * sceneDepth));
                                 float thickness = _SSRThickness + 0.08 * sceneDepth + stepDelta;
                                 bool behindAtEntry = rayDepth > sceneDepth;
                                 float depthGap = (behindAtEntry ? rayDepth : endDepth) - sceneDepth;
@@ -136,14 +137,9 @@ OceanSSRResult EvaluateOceanSSR(float3 positionWS, float3 view, float3 ssrNormal
                                     float hitRaw = SampleOceanSSRFullDepth(hitUV);
                                     float hitLinearDepth = LinearEyeDepth(hitRaw, _ZBufferParams);
                                     float hitGap = rcp(lerp(startInvDepth, endInvDepth, high)) - hitLinearDepth;
-                                    if (OceanSSRIsSky(hitRaw))
-                                    {
-                                        hitUV = cellUV;
-                                        hitRaw = rawDepth;
-                                        hitLinearDepth = sceneDepth;
-                                        hitGap = depthGap;
-                                    }
-                                    thickness = _SSRThickness + 0.08 * hitLinearDepth + stepDelta;
+                                    // 删除天空命中强退回 cellUV 的分支（C-10）：全分辨率采到天空应直接判未命中并继续步进，消除剪影增粗光晕。
+                                    float hitStepDelta = min(stepDelta, max(1.5, 0.25 * hitLinearDepth));
+                                    thickness = _SSRThickness + 0.08 * hitLinearDepth + hitStepDelta;
                                     if (!OceanSSRIsSky(hitRaw) && hitGap > 0.0 && hitGap < thickness)
                                     {
                                         float clipDepth = hitRaw;
@@ -151,7 +147,8 @@ OceanSSRResult EvaluateOceanSSR(float3 positionWS, float3 view, float3 ssrNormal
                                         clipDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, clipDepth);
                                     #endif
                                         float3 hitPosWS = ComputeWorldSpacePosition(hitUV, clipDepth, UNITY_MATRIX_I_VP);
-                                        if (hitPosWS.y >= positionWS.y - 0.25)
+                                        // 限制反射命中点不得低于海面基准高度，防止大浪波谷误反射水下浅滩海床（C-36）。
+                                        if (hitPosWS.y >= max(positionWS.y, _GridCenter.y) - 0.05)
                                         {
                                             float hitDist = distance(hitPosWS, positionWS);
                                             float ggxAlpha = envRoughness * envRoughness;
@@ -165,9 +162,11 @@ OceanSSRResult EvaluateOceanSSR(float3 positionWS, float3 view, float3 ssrNormal
                                             {
                                                 float sharpWeight = (1.0 - smoothstep(0.0, 1.0, result.colorMip))
                                                     * (1.0 - smoothstep(0.05, 0.20, envRoughness));
-                                                half3 sharp = SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_LinearClamp,
+                                                // 清洗全分辨率不透明颜色，防止 NaN/Inf 或超 half 上限污染反射（C-36）。
+                                                float3 sharpRaw = SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_LinearClamp,
                                                     hitUV, 0).rgb;
-                                                color = lerp(color, sharp, (half)sharpWeight);
+                                                sharpRaw = any(!isfinite(sharpRaw)) ? float3(color) : clamp(sharpRaw, 0.0, 65504.0);
+                                                color = lerp(color, (half3)sharpRaw, (half)sharpWeight);
                                             }
 
                                             float2 edgeDist = min(hitUV, 1.0 - hitUV);

@@ -152,7 +152,10 @@ public sealed class OceanUnderwaterCausticsEditModeTests
             Is.EqualTo(4));
         string caustics = Regex.Match(source, @"(?s)half3 EvaluateUnderwaterCaustics\b.*?(?=\s*#endif)").Value;
         Assert.That(caustics, Does.Contain("OceanSimulationTime()"));
+        Assert.That(caustics, Does.Contain("directSunCoherence"));
         Assert.That(caustics, Does.Not.Contain("sun.color"));
+        Assert.That(source, Does.Contain("(causticsRGB - 1.0)"));
+        Assert.That(source, Does.Not.Contain("(causticsRGB - 0.85)"));
         Assert.That(source, Does.Contain("float3 litRefracted = sunLitRefracted * lerp(1.0, fluxGain, causticsWeight);"));
     }
 
@@ -177,7 +180,7 @@ public sealed class OceanUnderwaterCausticsEditModeTests
 
     [TestCase(BuiltInOceanProfile.CrystalShallows, 1.35f, 5.2f)]
     [TestCase(BuiltInOceanProfile.GoldenCinematic, 0.90f, 3.8f)]
-    [TestCase(BuiltInOceanProfile.NordicStorm, 0.22f, 2.0f)]
+    [TestCase(BuiltInOceanProfile.NordicStorm, 0.0f, 2.0f)]
     public void Preset_UsesProfileCaustics(BuiltInOceanProfile profile, float strength, float depthFade)
     {
         var preset = Track(ScriptableObject.CreateInstance<OceanSpectrumPreset>());

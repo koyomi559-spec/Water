@@ -68,5 +68,5 @@ MonoBehaviour:
   refractionAbsorption: {r: 0.68, g: 0.46, b: 0.38, a: 1}
   shallowScatterColor: {r: 0.07, g: 0.2, b: 0.22, a: 1}
   refractionSunAbsorption: 0.95
-  causticsStrength: 0.22
+  causticsStrength: 0
   causticsDepthFade: 2

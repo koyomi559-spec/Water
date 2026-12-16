@@ -179,6 +179,10 @@ public sealed class OceanScreenSpaceReflectionEditModeTests
         Assert.That(trace, Does.Not.Contain("uv.y = 1.0 - uv.y"));
         Assert.That(trace, Does.Contain("envRoughness * envRoughness"));
         Assert.That(trace, Does.Contain("0.5 * _OceanSSRParams.w"));
+        // C-10 & C-36 regressions: no sky-hit cellUV fallback, capped stepDelta, waterline floor clamp, finite sharp clamp.
+        Assert.That(trace, Does.Not.Contain("hitUV = cellUV;"));
+        Assert.That(trace, Does.Contain("max(positionWS.y, _GridCenter.y) - 0.05"));
+        Assert.That(trace, Does.Contain("isfinite(sharpRaw)"));
         string pyramid = ReadShader("OceanSSRPyramid.compute");
         Assert.That(pyramid, Does.Contain("FilterColorMip0(_CameraOpaqueTexture"));
         Assert.That(pyramid, Does.Contain("FilterColorDownsample(_ColorSrc"));

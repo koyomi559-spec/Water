@@ -244,7 +244,7 @@ namespace Water.Ocean
                     preset.refractionAbsorption = new Color(0.68f, 0.46f, 0.38f, 1f);
                     preset.shallowScatterColor = new Color(0.07f, 0.20f, 0.22f, 1f);
                     preset.refractionSunAbsorption = 0.95f;
-                    preset.causticsStrength = 0.22f;
+                    preset.causticsStrength = 0.0f;
                     preset.causticsDepthFade = 2.0f;
                     break;
                 default:

@@ -32,7 +32,8 @@ void CS_SplatCaustics(uint3 id : SV_DispatchThreadID)
     slope *= _CausticsSlopeScale;
     slope *= rcp(1.0 + length(slope) * 0.45);
 
-    float2 hitPos = float2(id.xy) + slope * (_CausticsFocusDepth * 0.333
+    // 小角 Snell 折射偏折系数 1 - 1/n (n=1.333 -> 0.25)，修正旧版误用 n-1=0.333（C-63）。
+    float2 hitPos = float2(id.xy) + slope * (_CausticsFocusDepth * 0.25
         * (256.0 / max(0.5, _CausticsPatchLength)));
     int2 baseTexel = (int2)floor(hitPos);
     float2 f = frac(hitPos);
