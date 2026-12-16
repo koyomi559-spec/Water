@@ -45,9 +45,10 @@ namespace Water.Ocean
             {
                 properties ??= new MaterialPropertyBlock();
                 beaconRenderer.GetPropertyBlock(properties);
-                Color emission = emissionColor * (GetEmissionIntensityForProfile(activeProfile) * pulse);
-                emission.a = emissionColor.a;
-                properties.SetColor(EmissionColorId, emission);
+                Color linearBase = OceanAtmosphereController.SrgbToShaderLinear(emissionColor);
+                float scale = GetEmissionIntensityForProfile(activeProfile) * pulse;
+                Vector4 emission = new Vector4(linearBase.r * scale, linearBase.g * scale, linearBase.b * scale, emissionColor.a);
+                properties.SetVector(EmissionColorId, emission);
                 beaconRenderer.SetPropertyBlock(properties);
             }
 

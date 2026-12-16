@@ -179,9 +179,16 @@ Shader "Hidden/Water/Ocean Cloud Composite"
                     return half4(env, 0.0h);
                 }
 
-                if (!skyPixel)
+                if (!skyPixel || OceanSeaMistDebugEnabled())
                     return half4(0.0h, 0.0h, 0.0h, 1.0h);
-                return UpsampleCloud(uv);
+                half4 cloud = UpsampleCloud(uv);
+                half mistTrans;
+                half3 mistInscatter;
+                EvaluateOceanSeaMistHorizon(ViewRay(uv), mistTrans, mistInscatter);
+                // With Blend One SrcAlpha over un-misted sky (Dst):
+                // Out = (cloud.rgb * mistTrans + mistInscatter) + (cloud.a * mistTrans) * Dst
+                //     = (cloud.rgb + cloud.a * Dst) * mistTrans + mistInscatter.
+                return half4(cloud.rgb * mistTrans + mistInscatter, cloud.a * mistTrans);
             }
             ENDHLSL
         }

@@ -20,9 +20,9 @@ RenderSettings:
   m_FogDensity: 0.01
   m_LinearFogStart: 0
   m_LinearFogEnd: 300
-  m_AmbientSkyColor: {r: 0.16958271, g: 0.29096088, b: 0.49676403, a: 1}
-  m_AmbientEquatorColor: {r: 0.6606106, g: 0.78878313, b: 0.8506779, a: 1}
-  m_AmbientGroundColor: {r: 0.09029819, g: 0.17710859, b: 0.2658587, a: 1}
+  m_AmbientSkyColor: {r: 0.34870458, g: 0.3683804, b: 0.42250457, a: 1}
+  m_AmbientEquatorColor: {r: 0.49354553, g: 0.48574513, b: 0.48610914, a: 1}
+  m_AmbientGroundColor: {r: 0.2828867, g: 0.29497117, b: 0.31126815, a: 1}
   m_AmbientIntensity: 0.82
   m_AmbientMode: 1
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
@@ -659,7 +659,7 @@ Light:
   serializedVersion: 10
   m_Type: 1
   m_Shape: 0
-  m_Color: {r: 0.748323, g: 0.50689685, b: 0.19366468, a: 1}
+  m_Color: {r: 0.8328538, g: 0.62568045, b: 0.36611181, a: 1}
   m_Intensity: 2.45
   m_Range: 10
   m_SpotAngle: 30
@@ -13153,16 +13153,16 @@ MonoBehaviour:
   goldenCinematic:
     sunPitchDegrees: 7.5
     sunYawDegrees: 164
-    sunColor: {r: 0.748323, g: 0.50689685, b: 0.19366468, a: 1}
+    sunColor: {r: 0.6610186, g: 0.34934783, b: 0.11034383, a: 1}
     sunIntensity: 2.45
     horizonColor: {r: 0.88, g: 0.62, b: 0.42, a: 1}
     zenithColor: {r: 0.055, g: 0.145, b: 0.34, a: 1}
     fogColor: {r: 0.88, g: 0.62, b: 0.42, a: 1}
     fogDistance: 420
     ambientScale: 0.82
-    ambientSkyColor: {r: 0.16958271, g: 0.29096088, b: 0.49676403, a: 1}
-    ambientEquatorColor: {r: 0.6606106, g: 0.78878313, b: 0.8506779, a: 1}
-    ambientGroundColor: {r: 0.09029819, g: 0.17710859, b: 0.2658587, a: 1}
+    ambientSkyColor: {r: 0.0997119, g: 0.11177585, b: 0.1491902, a: 1}
+    ambientEquatorColor: {r: 0.20811564, g: 0.2010835, b: 0.20140855, a: 1}
+    ambientGroundColor: {r: 0.06504965, g: 0.07077367, b: 0.07894274, a: 1}
     cloudWeight: 1
     cloudCoverage: 0.36
     cloudDensity: 1.18
@@ -13187,9 +13187,9 @@ MonoBehaviour:
     seaSaltFogDensity: 0.0018
     seaSaltFogHeightFalloff: 0.036
     sunDiskIntensity: 24
-    skyTint: {r: 0.96, g: 0.96, b: 1.06, a: 1}
+    skyTint: {r: 0.96, g: 0.96, b: 1.04, a: 1}
     nightSkyColor: {r: 0.008, g: 0.014, b: 0.03, a: 1}
-    sunArtisticTint: {r: 1.2, g: 1.48, b: 1.72, a: 1}
+    sunArtisticTint: {r: 1.06, g: 1.02, b: 0.98, a: 1}
     volumetricCloudWeight: 1
     cloudLayerBottomAltitude: 1300
     cloudLayerThickness: 2400
@@ -13205,16 +13205,16 @@ MonoBehaviour:
   crystalShallows:
     sunPitchDegrees: 35
     sunYawDegrees: 152
-    sunColor: {r: 0.93678933, g: 0.93877655, b: 0.9257013, a: 1}
+    sunColor: {r: 0.9184209, g: 0.82348824, b: 0.67079806, a: 1}
     sunIntensity: 2.25
     horizonColor: {r: 0.62, g: 0.82, b: 0.94, a: 1}
     zenithColor: {r: 0.07, g: 0.32, b: 0.72, a: 1}
     fogColor: {r: 0.62, g: 0.82, b: 0.94, a: 1}
     fogDistance: 520
     ambientScale: 0.82
-    ambientSkyColor: {r: 0.15778208, g: 0.39936352, b: 0.80272675, a: 1}
-    ambientEquatorColor: {r: 0.6693775, g: 1.2670059, b: 1.6872476, a: 1}
-    ambientGroundColor: {r: 0.09371285, g: 0.29141137, b: 0.53991926, a: 1}
+    ambientSkyColor: {r: 0.12627128, g: 0.17948094, b: 0.26471755, a: 1}
+    ambientEquatorColor: {r: 0.2619758, g: 0.3400913, b: 0.3976185, a: 1}
+    ambientGroundColor: {r: 0.08383225, g: 0.122432865, b: 0.15904741, a: 1}
     cloudWeight: 1
     cloudCoverage: 0.32
     cloudDensity: 0.95
@@ -13239,9 +13239,9 @@ MonoBehaviour:
     seaSaltFogDensity: 0.0012
     seaSaltFogHeightFalloff: 0.042
     sunDiskIntensity: 18
-    skyTint: {r: 0.84, g: 0.98, b: 1.06, a: 1}
+    skyTint: {r: 0.92, g: 0.97, b: 1.02, a: 1}
     nightSkyColor: {r: 0.008, g: 0.015, b: 0.032, a: 1}
-    sunArtisticTint: {r: 1.02, g: 1.14, b: 1.38, a: 1}
+    sunArtisticTint: {r: 1, g: 1, b: 1, a: 1}
     volumetricCloudWeight: 1
     cloudLayerBottomAltitude: 1600
     cloudLayerThickness: 1800
@@ -13257,16 +13257,16 @@ MonoBehaviour:
   nordicStorm:
     sunPitchDegrees: 14
     sunYawDegrees: 162
-    sunColor: {r: 0.6421326, g: 0.6796472, b: 0.7448619, a: 1}
+    sunColor: {r: 0.7604202, g: 0.6868775, b: 0.5505501, a: 1}
     sunIntensity: 0.95
     horizonColor: {r: 0.28, g: 0.34, b: 0.39, a: 1}
     zenithColor: {r: 0.09, g: 0.13, b: 0.18, a: 1}
     fogColor: {r: 0.28, g: 0.34, b: 0.39, a: 1}
     fogDistance: 240
     ambientScale: 0.74
-    ambientSkyColor: {r: 0.03292171, g: 0.08047435, b: 0.18498838, a: 1}
-    ambientEquatorColor: {r: 0.14992611, g: 0.29674214, b: 0.50929254, a: 1}
-    ambientGroundColor: {r: 0.020989656, g: 0.06825069, b: 0.16297361, a: 1}
+    ambientSkyColor: {r: 0.045143563, g: 0.059687488, b: 0.0837185, a: 1}
+    ambientEquatorColor: {r: 0.093863875, g: 0.11633107, b: 0.14050634, a: 1}
+    ambientGroundColor: {r: 0.03003644, g: 0.04187919, b: 0.05620254, a: 1}
     cloudWeight: 1
     cloudCoverage: 0.78
     cloudDensity: 1.75
@@ -13291,9 +13291,9 @@ MonoBehaviour:
     seaSaltFogDensity: 0.0044
     seaSaltFogHeightFalloff: 0.022
     sunDiskIntensity: 10
-    skyTint: {r: 0.46, g: 0.62, b: 0.84, a: 1}
+    skyTint: {r: 0.76, g: 0.82, b: 0.9, a: 1}
     nightSkyColor: {r: 0.006, g: 0.009, b: 0.016, a: 1}
-    sunArtisticTint: {r: 0.76, g: 0.94, b: 1.38, a: 1}
+    sunArtisticTint: {r: 0.9, g: 0.95, b: 1.02, a: 1}
     volumetricCloudWeight: 1
     cloudLayerBottomAltitude: 950
     cloudLayerThickness: 3200
@@ -13823,8 +13823,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1751047639}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.0610737, y: 0.30110648, z: -0.0506199, w: -0.95028555}
-  m_LocalPosition: {x: 48.874058, y: -0.21354455, z: -15.724489}
+  m_LocalRotation: {x: 0.06712311, y: 0.30090886, z: -0.05559329, w: -0.9496619}
+  m_LocalPosition: {x: 48.863075, y: -0.29882884, z: -15.699853}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -19244,37 +19244,37 @@ PrefabInstance:
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalPosition.x
-      value: 11.687171
+      value: 11.878351
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalPosition.y
-      value: -1.4740804
+      value: -2.533783
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalPosition.z
-      value: 10.412296
+      value: 10.480794
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.w
-      value: 0.98762083
+      value: 0.9878254
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.x
-      value: 0.14443585
+      value: 0.12415458
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.y
-      value: 0.011549066
+      value: 0.011551457
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}
       propertyPath: m_LocalRotation.z
-      value: 0.06008347
+      value: 0.09302289
       objectReference: {fileID: 0}
     - target: {fileID: 5665759951055908916, guid: 1df853714deb5f94aa4139927e287ed5,
         type: 3}

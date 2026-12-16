@@ -227,7 +227,7 @@ namespace Water.Ocean
             Shader.SetGlobalVector(SprayAppearanceId, new Vector4(Mathf.Max(0.01f, settings.plumeSize),
                 Mathf.Max(0.01f, settings.dropletSpeed), Mathf.Max(0f, settings.backlitScatter),
                 Mathf.Clamp01(settings.sprayAlpha)));
-            Shader.SetGlobalVector(SprayTintId, (Vector4)settings.sprayTint);
+            Shader.SetGlobalVector(SprayTintId, (Vector4)OceanAtmosphereController.SrgbToShaderLinear(settings.sprayTint));
             Shader.SetGlobalVector(SprayLayerScalesId, new Vector4(Mathf.Clamp(layer1DropletScale, 0f, 2f),
                 Mathf.Clamp(layer2PlumeScale, 0f, 2f), 0f, 0f));
 
@@ -276,7 +276,7 @@ namespace Water.Ocean
                 Mathf.Max(0f, settings.shoreBoost)));
             Shader.SetGlobalVector(MistLightingId, new Vector4(Mathf.Max(0f, settings.foamBoost),
                 Mathf.Clamp(settings.anisotropy, 0f, 0.9f), Mathf.Max(0f, settings.pointLightHalo), 0f));
-            Shader.SetGlobalVector(MistTintId, (Vector4)settings.mistTint);
+            Shader.SetGlobalVector(MistTintId, (Vector4)OceanAtmosphereController.SrgbToShaderLinear(settings.mistTint));
             SetSeaMistWeight(useVolumetricMist ? Mathf.Clamp01(volumetricMistWeight) : 0f);
             OceanSeaMistRendererFeature.ActiveInstance?.ResetHistory();
         }

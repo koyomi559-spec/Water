@@ -192,8 +192,8 @@ namespace Water.Ocean
                         physicalAtmosphereWeight = 1f,
                         rayleighScale = 1.12f, mieScatteringScale = 1.15f, mieAnisotropy = 0.86f, ozoneScale = 0.85f,
                         atmosphereExposure = 5.8f, seaSaltFogDensity = 0.0018f, seaSaltFogHeightFalloff = 0.036f,
-                        sunDiskIntensity = 24f, skyTint = new Color(0.96f, 0.96f, 1.06f),
-                        sunArtisticTint = new Color(1.20f, 1.48f, 1.72f), nightSkyColor = new Color(0.008f, 0.014f, 0.030f)
+                        sunDiskIntensity = 24f, skyTint = new Color(0.96f, 0.96f, 1.04f),
+                        sunArtisticTint = new Color(1.06f, 1.02f, 0.98f), nightSkyColor = new Color(0.008f, 0.014f, 0.030f)
                     };
                     break;
                 case BuiltInOceanProfile.CrystalShallows:
@@ -229,8 +229,8 @@ namespace Water.Ocean
                         physicalAtmosphereWeight = 1f,
                         rayleighScale = 0.85f, mieScatteringScale = 0.80f, mieAnisotropy = 0.72f, ozoneScale = 0.55f,
                         atmosphereExposure = 6.2f, seaSaltFogDensity = 0.0012f, seaSaltFogHeightFalloff = 0.042f,
-                        sunDiskIntensity = 18f, skyTint = new Color(0.84f, 0.98f, 1.06f),
-                        sunArtisticTint = new Color(1.02f, 1.14f, 1.38f), nightSkyColor = new Color(0.008f, 0.015f, 0.032f)
+                        sunDiskIntensity = 18f, skyTint = new Color(0.92f, 0.97f, 1.02f),
+                        sunArtisticTint = new Color(1.00f, 1.00f, 1.00f), nightSkyColor = new Color(0.008f, 0.015f, 0.032f)
                     };
                     break;
                 case BuiltInOceanProfile.NordicStorm:
@@ -266,8 +266,8 @@ namespace Water.Ocean
                         physicalAtmosphereWeight = 1f,
                         rayleighScale = 0.52f, mieScatteringScale = 2.65f, mieAnisotropy = 0.78f, ozoneScale = 0.35f,
                         atmosphereExposure = 2.95f, seaSaltFogDensity = 0.0044f, seaSaltFogHeightFalloff = 0.022f,
-                        sunDiskIntensity = 10f, skyTint = new Color(0.46f, 0.62f, 0.84f),
-                        sunArtisticTint = new Color(0.76f, 0.94f, 1.38f), nightSkyColor = new Color(0.006f, 0.009f, 0.016f)
+                        sunDiskIntensity = 10f, skyTint = new Color(0.76f, 0.82f, 0.90f),
+                        sunArtisticTint = new Color(0.90f, 0.95f, 1.02f), nightSkyColor = new Color(0.006f, 0.009f, 0.016f)
                     };
                     break;
                 default:
@@ -320,18 +320,42 @@ namespace Water.Ocean
                 settings.rayleighScale, settings.mieScatteringScale, settings.ozoneScale);
             settings.sunColor = NonNegativeRgb(sunlight * settings.sunArtisticTint);
 
-            // Convert vertical and grazing optical depths to diffuse tints for Unity's Trilight ambient.
+            // Convert vertical and grazing optical depths to diffuse linear irradiance for Unity's Trilight ambient.
             Color zenith = EvaluatePhysicalSunTransmittance(90f, settings.rayleighScale, settings.mieScatteringScale, settings.ozoneScale);
             Color horizon = EvaluatePhysicalSunTransmittance(4f, settings.rayleighScale, settings.mieScatteringScale, settings.ozoneScale);
             float day = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-7f, 9f, settings.sunPitchDegrees));
             Color diffuseSun = Color.Lerp(new Color(0.35f, 0.42f, 0.52f), sunlight, 0.5f);
             float exposure = NonNegative(settings.atmosphereExposure);
+            // Blend sky/equator fill with neutral Mie/cloud scatter so linear SH stays physically bounded
+            // without tinting neutral limestone rocks cyan or crushing overcast hulls to black.
+            Color skyFill = Color.Lerp(new Color(0.24f, 0.27f, 0.32f), Color.white - zenith, 0.60f);
+            Color equatorFill = Color.Lerp(new Color(0.46f, 0.47f, 0.49f), Color.white - horizon, 0.38f);
             settings.ambientSkyColor = NonNegativeRgb(Color.Lerp(settings.nightSkyColor,
-                (Color.white - zenith) * diffuseSun * settings.skyTint * exposure, day));
+                skyFill * diffuseSun * settings.skyTint * (0.28f * exposure), day));
             settings.ambientEquatorColor = NonNegativeRgb(Color.Lerp(settings.nightSkyColor,
-                (Color.white - horizon) * diffuseSun * settings.skyTint * (0.46f * exposure), day));
+                equatorFill * diffuseSun * settings.skyTint * (0.16f * exposure), day));
             settings.ambientGroundColor = NonNegativeRgb(Color.Lerp(settings.nightSkyColor * 0.5f,
-                settings.ambientEquatorColor * new Color(0.14f, 0.23f, 0.32f), day));
+                settings.ambientEquatorColor * new Color(0.32f, 0.36f, 0.40f), day));
+        }
+
+        internal static Color LinearToUnityColor(Color linearColor)
+        {
+            if (QualitySettings.activeColorSpace != ColorSpace.Linear)
+                return linearColor;
+            return new Color(
+                Mathf.LinearToGammaSpace(NonNegative(linearColor.r)),
+                Mathf.LinearToGammaSpace(NonNegative(linearColor.g)),
+                Mathf.LinearToGammaSpace(NonNegative(linearColor.b)),
+                linearColor.a);
+        }
+
+        internal static Color SrgbToShaderLinear(Color srgbColor)
+        {
+            if (QualitySettings.activeColorSpace != ColorSpace.Linear)
+                return srgbColor;
+            Color linear = srgbColor.linear;
+            linear.a = srgbColor.a;
+            return linear;
         }
 
         public AtmosphereProfileSettings GetProfileSettings(BuiltInOceanProfile profile)
@@ -449,14 +473,14 @@ namespace Water.Ocean
             if (sunLight != null && (!playing || Application.IsPlaying(sunLight)))
             {
                 sunLight.transform.rotation = Quaternion.Euler(settings.sunPitchDegrees, settings.sunYawDegrees, 0f);
-                sunLight.color = settings.sunColor;
+                sunLight.color = LinearToUnityColor(settings.sunColor);
                 sunLight.intensity = Mathf.Max(0f, settings.sunIntensity);
             }
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = settings.ambientSkyColor;
-            RenderSettings.ambientEquatorColor = settings.ambientEquatorColor;
-            RenderSettings.ambientGroundColor = settings.ambientGroundColor;
+            RenderSettings.ambientSkyColor = LinearToUnityColor(settings.ambientSkyColor);
+            RenderSettings.ambientEquatorColor = LinearToUnityColor(settings.ambientEquatorColor);
+            RenderSettings.ambientGroundColor = LinearToUnityColor(settings.ambientGroundColor);
             RenderSettings.ambientIntensity = Mathf.Max(0f, settings.ambientScale);
             RenderSettings.reflectionIntensity = Mathf.Clamp01(settings.ambientScale);
         }
@@ -473,17 +497,19 @@ namespace Water.Ocean
         {
             AtmosphereProfileSettings settings = GetProfileSettings(activeProfile);
             Shader.SetGlobalFloat(AtmosphereWeightId, 1f);
-            Shader.SetGlobalColor(HorizonColorId, settings.horizonColor);
-            Shader.SetGlobalColor(ZenithColorId, settings.zenithColor);
-            Shader.SetGlobalColor(FogColorId, settings.fogColor);
+            Shader.SetGlobalColor(HorizonColorId, SrgbToShaderLinear(settings.horizonColor));
+            Shader.SetGlobalColor(ZenithColorId, SrgbToShaderLinear(settings.zenithColor));
+            Shader.SetGlobalColor(FogColorId, SrgbToShaderLinear(settings.fogColor));
             Shader.SetGlobalFloat(FogDistanceId, Mathf.Max(1f, settings.fogDistance));
             Shader.SetGlobalFloat(AmbientScaleId, Mathf.Max(0f, settings.ambientScale));
             Shader.SetGlobalVector(CloudParams0Id, new Vector4(settings.cloudWeight, settings.cloudCoverage,
                 settings.cloudDensity, settings.cloudAltitude));
             Shader.SetGlobalVector(CloudParams1Id, new Vector4(settings.cloudScale, settings.cloudSoftness,
                 settings.cloudShadowStrength, settings.cloudSilverLining));
-            Shader.SetGlobalColor(CloudLightColorId, WithAlpha(settings.cloudLightColor, settings.cloudMultiScatter));
-            Shader.SetGlobalColor(CloudShadowColorId, WithAlpha(settings.cloudShadowColor, settings.cloudPhaseG));
+            Shader.SetGlobalColor(CloudLightColorId,
+                WithAlpha(SrgbToShaderLinear(settings.cloudLightColor), settings.cloudMultiScatter));
+            Shader.SetGlobalColor(CloudShadowColorId,
+                WithAlpha(SrgbToShaderLinear(settings.cloudShadowColor), settings.cloudPhaseG));
             Shader.SetGlobalVector(WetnessGlobalParamsId, activeProfile switch
             {
                 BuiltInOceanProfile.GoldenCinematic => new Vector4(0f, 0.28f, 1f, 0f),

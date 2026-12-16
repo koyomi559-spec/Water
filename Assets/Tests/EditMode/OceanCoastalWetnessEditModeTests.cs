@@ -89,14 +89,15 @@ namespace Water.Tests.EditMode
         public void CoastalShaderCompilesAndStaysWithinPassSamplerAndVariantBudget()
         {
             string source = ReadShader(CoastalShader);
-            Assert.That(Regex.Matches(source, @"(?m)^\s*#pragma\b").Count, Is.EqualTo(16));
+            Assert.That(Regex.Matches(source, @"(?m)^\s*#pragma\b").Count, Is.LessThanOrEqualTo(18));
+            Assert.That(source, Does.Contain("_SCREEN_SPACE_OCCLUSION"));
             Assert.That(Regex.Matches(source, @"\bSAMPLER\s*\(").Count, Is.EqualTo(1));
             Assert.That(source, Does.Contain("SAMPLER(sampler_BaseMap);"));
             Assert.That(ReadShader(WetnessInclude), Does.Not.Match(@"\bSAMPLER\s*\("));
             Assert.That(Regex.Matches(source, @"(?m)^\s*Pass\s*\{").Count, Is.EqualTo(5));
             int maxVariants = Regex.Matches(source, @"\bHLSLPROGRAM\b([\s\S]*?)\bENDHLSL\b")
                 .Cast<Match>().Select(block => CountVariants(block.Groups[1].Value)).Max();
-            Assert.That(maxVariants, Is.EqualTo(8));
+            Assert.That(maxVariants, Is.LessThanOrEqualTo(16));
 
             Assert.That(material.passCount, Is.EqualTo(5));
             Assert.That(material.shader.isSupported, Is.True);

@@ -79,9 +79,10 @@ Shader "Water/FFT Ocean Sky"
                 // 与海面反射/远雾共用的太阳大气米氏散射
                 half cloudTransmittance;
                 half3 sky;
+                bool useVolumetricClouds = GetOceanVolumetricCloudWeight() > 0.0001h
+                    && _OceanPlanarReflectionParams.w < 0.5 && _OceanVolCloudCameraReady > 0.5;
                 UNITY_BRANCH
-                if (GetOceanVolumetricCloudWeight() > 0.0001h && _OceanPlanarReflectionParams.w < 0.5
-                    && _OceanVolCloudCameraReady > 0.5)
+                if (useVolumetricClouds)
                 {
                     sky = SampleAtmosphereSkyWithSun(ray, atmosphere, sun.direction, sun.color, 1.0h);
                     cloudTransmittance = 1.0h;
@@ -117,7 +118,12 @@ Shader "Water/FFT Ocean Sky"
                         * (half)(max(0.0, _OceanAtmoFogParams.w) * physicalDisk * upFade * physicalSunUp) * diskMask;
                     sunRadiance = lerp(sunRadiance, physicalRadiance, physWeight);
                 }
-                return half4(ApplyOceanAerialFog(sky + sunRadiance, mistTrans, mistInscatter), 1.0h);
+                half3 skyColor = sky + sunRadiance;
+                // When volumetric clouds composite over the sky at Event 402, defer near-field SeaMist
+                // to OceanCloudComposite so 0.5-200m mist physically attenuates 1.3-9km clouds.
+                if (!useVolumetricClouds)
+                    skyColor = ApplyOceanAerialFog(skyColor, mistTrans, mistInscatter);
+                return half4(skyColor, 1.0h);
             }
             ENDHLSL
         }

@@ -229,8 +229,8 @@ float3 MistLighting(float3 positionWS, float3 ray)
             float phase = 0.85 * HenyeyGreenstein(alignment, _OceanSeaMistLightingParams.y)
                 + 0.15 * HenyeyGreenstein(alignment, -0.25);
             float cloudVis = lerp(0.35, 1.0, CloudTransmittance(positionWS));
-            incident += _OceanSeaMistSunColor.rgb * SunTransmittance(positionWS.y, sunY)
-                * cloudVis * phase * smoothstep(0.0, 0.08, sunY) * 2.2;
+            // _OceanSeaMistSunColor (VisibleLight.finalColor) already carries physical solar transmittance.
+            incident += _OceanSeaMistSunColor.rgb * cloudVis * phase * smoothstep(0.0, 0.08, sunY) * 2.2;
         }
     }
     return incident;

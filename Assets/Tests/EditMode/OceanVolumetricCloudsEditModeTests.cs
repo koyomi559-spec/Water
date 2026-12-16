@@ -113,7 +113,7 @@ public sealed class OceanVolumetricCloudsEditModeTests
     [TestCase("FFTOceanSky.shader", 3, 1, 0, 1)]
     [TestCase("FFTOceanAtmosphere.hlsl", 0, 1, 0, 0)]
     [TestCase("OceanCloudComposite.shader", 3, 1, 0, 1)]
-    [TestCase("OceanCoastalSurface.shader", 16, 8, 1, 5)]
+    [TestCase("OceanCoastalSurface.shader", 17, 16, 1, 5)]
     [TestCase("OceanSprayAndMist.shader", 3, 1, 0, 1)]
     public void ShaderKeepsVariantPassAndSamplerContracts(string fileName, int pragmas, int variants,
         int samplers, int passes)

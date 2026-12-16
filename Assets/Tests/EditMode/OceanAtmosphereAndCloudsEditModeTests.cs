@@ -105,9 +105,9 @@ public sealed class OceanAtmosphereAndCloudsEditModeTests
         controller.ApplyProfile(profile);
 
         Assert.That(Shader.GetGlobalFloat(AtmosphereWeight), Is.EqualTo(1f));
-        Assert.That(Shader.GetGlobalColor(HorizonColor), Is.EqualTo(settings.horizonColor));
-        Assert.That(Shader.GetGlobalColor(ZenithColor), Is.EqualTo(settings.zenithColor));
-        Assert.That(Shader.GetGlobalColor(FogColor), Is.EqualTo(settings.fogColor));
+        AssertColorClose(Shader.GetGlobalColor(HorizonColor), OceanAtmosphereController.SrgbToShaderLinear(settings.horizonColor));
+        AssertColorClose(Shader.GetGlobalColor(ZenithColor), OceanAtmosphereController.SrgbToShaderLinear(settings.zenithColor));
+        AssertColorClose(Shader.GetGlobalColor(FogColor), OceanAtmosphereController.SrgbToShaderLinear(settings.fogColor));
         Assert.That(Shader.GetGlobalFloat(FogDistance), Is.EqualTo(settings.fogDistance));
         Assert.That(Shader.GetGlobalFloat(AmbientScale), Is.EqualTo(settings.ambientScale));
         Assert.That(Shader.GetGlobalVector(CloudParams0), Is.EqualTo(new Vector4(settings.cloudWeight,
@@ -116,22 +116,30 @@ public sealed class OceanAtmosphereAndCloudsEditModeTests
             settings.cloudSoftness, settings.cloudShadowStrength, settings.cloudSilverLining)));
         Assert.That(Shader.GetGlobalVector(WindOffset), Is.EqualTo(new Vector4(0f, 0f,
             settings.cloudDetailWarp, settings.cloudHorizonFade)));
-        Color lightColor = settings.cloudLightColor;
+        Color lightColor = OceanAtmosphereController.SrgbToShaderLinear(settings.cloudLightColor);
         lightColor.a = settings.cloudMultiScatter;
-        Color shadowColor = settings.cloudShadowColor;
+        Color shadowColor = OceanAtmosphereController.SrgbToShaderLinear(settings.cloudShadowColor);
         shadowColor.a = settings.cloudPhaseG;
-        Assert.That(Shader.GetGlobalColor(CloudLightColor), Is.EqualTo(lightColor));
-        Assert.That(Shader.GetGlobalColor(CloudShadowColor), Is.EqualTo(shadowColor));
+        AssertColorClose(Shader.GetGlobalColor(CloudLightColor), lightColor);
+        AssertColorClose(Shader.GetGlobalColor(CloudShadowColor), shadowColor);
 
         Quaternion expectedRotation = Quaternion.Euler(settings.sunPitchDegrees, settings.sunYawDegrees, 0f);
         Assert.That(Quaternion.Angle(sun.transform.rotation, expectedRotation), Is.LessThan(0.05f));
-        Assert.That(sun.color, Is.EqualTo(settings.sunColor));
+        AssertColorClose(sun.color, OceanAtmosphereController.LinearToUnityColor(settings.sunColor));
         Assert.That(sun.intensity, Is.EqualTo(settings.sunIntensity));
         Assert.That(RenderSettings.ambientMode, Is.EqualTo(AmbientMode.Trilight));
-        Assert.That(RenderSettings.ambientSkyColor, Is.EqualTo(settings.ambientSkyColor));
-        Assert.That(RenderSettings.ambientEquatorColor, Is.EqualTo(settings.ambientEquatorColor));
-        Assert.That(RenderSettings.ambientGroundColor, Is.EqualTo(settings.ambientGroundColor));
+        AssertColorClose(RenderSettings.ambientSkyColor, OceanAtmosphereController.LinearToUnityColor(settings.ambientSkyColor));
+        AssertColorClose(RenderSettings.ambientEquatorColor, OceanAtmosphereController.LinearToUnityColor(settings.ambientEquatorColor));
+        AssertColorClose(RenderSettings.ambientGroundColor, OceanAtmosphereController.LinearToUnityColor(settings.ambientGroundColor));
         Assert.That(RenderSettings.ambientIntensity, Is.EqualTo(settings.ambientScale));
+    }
+
+    private static void AssertColorClose(Color actual, Color expected, float tolerance = 1e-4f)
+    {
+        Assert.That(actual.r, Is.EqualTo(expected.r).Within(tolerance));
+        Assert.That(actual.g, Is.EqualTo(expected.g).Within(tolerance));
+        Assert.That(actual.b, Is.EqualTo(expected.b).Within(tolerance));
+        Assert.That(actual.a, Is.EqualTo(expected.a).Within(tolerance));
     }
 
     [Test]

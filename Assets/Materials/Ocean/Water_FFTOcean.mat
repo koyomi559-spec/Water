@@ -74,16 +74,16 @@ Material:
     - _CapillaryCatsPawStrength: 0.35
     - _CapillaryDistance: 55
     - _CapillaryFoamDamp: 0.85
-    - _CapillaryNormalStrength: 0.16
+    - _CapillaryNormalStrength: 0.24
     - _CapillarySpeed: 0.45
     - _CapillaryTiling: 3.2
     - _CapillaryTroughDamp: 0.55
     - _CausticsChromaticSplit: 0.01
-    - _CausticsDepthFade: 5.8
+    - _CausticsDepthFade: 3.8
     - _CausticsDistance: 65
     - _CausticsScale: 0.65
     - _CausticsSpeed: 0.42
-    - _CausticsStrength: 1.5
+    - _CausticsStrength: 0.9
     - _ContactFoam: 0.82
     - _ContactWidth: 1.15
     - _CrestAbsorptionShift: 1.15
@@ -105,16 +105,16 @@ Material:
     - _FoamEdgeSoftness: 0.12
     - _FoamFlowSpeed: 0.03
     - _FoamLaceStrength: 1.05
-    - _FoamOpacity: 0.18
+    - _FoamOpacity: 0.48
     - _FoamReliefStrength: 1.25
     - _FoamRoughness: 0.42
     - _FoamShadowFloor: 0.27
     - _FoamSlopeWarp: 0.14
     - _FoamSunDesaturation: 0.35
     - _FoamWetSpecular: 0.28
-    - _FogDistance: 500
+    - _FogDistance: 420
     - _LightScatter: 0.14
-    - _NormalStrength: 0.75
+    - _NormalStrength: 1.28
     - _NormalVariation: 0.45
     - _PlanarCapillaryScale: 0.4
     - _PlanarReflectionBlend: 1
@@ -130,9 +130,9 @@ Material:
     - _ReceiveShadows: 1
     - _ReflectionStrength: 1.05
     - _RefractionCapillaryScale: 0.15
-    - _RefractionDepthScale: 5.2
+    - _RefractionDepthScale: 2.5
     - _RefractionStrength: 0.042
-    - _RefractionSunAbsorption: 0.8
+    - _RefractionSunAbsorption: 0.9
     - _Roughness: 0.068
     - _SSRBackfaceBounce: 0.85
     - _SSRCapillaryScale: 0.4
@@ -159,7 +159,7 @@ Material:
     - _SunDiskAngularRadius: 0.012
     - _SunSpecular: 1.05
     - _TroughAODepth: 2.6
-    - _TroughAOStrength: 0.22
+    - _TroughAOStrength: 0.28
     - _UseCloudShadow: 1
     - _UseFoamDetail: 1
     - _UsePlanarReflection: 0
@@ -177,9 +177,9 @@ Material:
     - _FoamWindDirection: {r: -0.31, g: -0.95, b: 1.65, a: 0.52}
     - _GridCenter: {r: 0, g: 0, b: 0, a: 0}
     - _HorizonColor: {r: 0.66, g: 0.84, b: 0.95, a: 1}
-    - _RefractionAbsorption: {r: 0.64, g: 0.14, b: 0.075, a: 1}
+    - _RefractionAbsorption: {r: 0.56, g: 0.26, b: 0.16, a: 1}
     - _ScatterColor: {r: 0.038, g: 0.25, b: 0.46, a: 1}
-    - _ShallowScatterColor: {r: 0.04, g: 0.56, b: 0.58, a: 1}
+    - _ShallowScatterColor: {r: 0.045, g: 0.3, b: 0.36, a: 1}
     - _SubsurfaceFoamColor: {r: 0.2, g: 0.56, b: 0.6, a: 1}
     - _ZenithColor: {r: 0.075, g: 0.34, b: 0.76, a: 1}
   m_BuildTextureStacks: []
