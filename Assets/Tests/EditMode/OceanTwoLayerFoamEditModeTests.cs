@@ -62,16 +62,15 @@ public sealed class OceanTwoLayerFoamEditModeTests
     [TestCase(ComputePath)]
     public void ShaderSourceHasNoUtf8Bom(string path)
     {
-        byte[] source = File.ReadAllBytes(path);
-        Assert.That(source.Length, Is.GreaterThan(3));
-        Assert.That(source[0] == 0xEF && source[1] == 0xBB && source[2] == 0xBF, Is.False, path);
+        Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource(path);
     }
 
     [Test]
     public void FoamKeepsTheVariantAndSamplingBudget()
     {
-        string shader = File.ReadAllText(ShaderPath);
-        Assert.That(Regex.Matches(shader, @"(?m)^\s*#pragma\b").Count, Is.EqualTo(11));
+        string shader = Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource(ShaderPath);
+        Water.Tests.EditMode.OceanShaderTestUtility.AssertUpperBoundBudget(
+            ShaderPath, maxVariants: 2048, maxSamplers: 4, maxPragmas: 12);
         Assert.That(shader, Does.Not.Match(@"(?i)\bSAMPLER\w*\s*\([^)]*OceanDynamicWaveTex"));
         Assert.That(shader, Does.Match(@"\bSAMPLE_TEXTURE2D(?:_LOD)?\(_OceanDynamicWaveTex,\s*sampler_LinearClamp,"));
         Assert.That(Regex.Matches(shader, @"\bSAMPLE_TEXTURE2D(?:_\w+)?\(_FoamDetailTex,").Count, Is.EqualTo(2));

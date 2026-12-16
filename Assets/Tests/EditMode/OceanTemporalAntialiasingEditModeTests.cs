@@ -166,35 +166,13 @@ public sealed class OceanTemporalAntialiasingEditModeTests
         return Track(new Material(shader));
     }
 
-    private static string ReadShaderSource(string fileName)
-    {
-        byte[] bytes = File.ReadAllBytes(Path.Combine(Application.dataPath, "Shader", fileName));
-        Assert.That(bytes.Take(3).SequenceEqual(new byte[] { 0xef, 0xbb, 0xbf }), Is.False, fileName);
-        string source = new UTF8Encoding(false, true).GetString(bytes);
-        return Regex.Replace(source, @"/\*[\s\S]*?\*/|//[^\r\n]*", string.Empty);
-    }
+    private static string ReadShaderSource(string fileName) =>
+        Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource(fileName);
 
     private static void AssertVariantBudget(string source, int budget)
     {
-        MatchCollection programs = Regex.Matches(source, @"\bHLSLPROGRAM\b[\s\S]*?\bENDHLSL\b");
-        Assert.That(programs.Count, Is.GreaterThan(0));
-        foreach (Match program in programs)
-        {
-            int variants = 1;
-            foreach (Match group in Regex.Matches(program.Value,
-                @"^[ \t]*#pragma[ \t]+((?:shader_feature|multi_compile)\w*)(?:[ \t]+([^\r\n]+))?",
-                RegexOptions.Multiline))
-            {
-                string kind = group.Groups[1].Value;
-                string keywords = group.Groups[2].Value.Trim();
-                int count = keywords.Length == 0 ? 1 : Regex.Split(keywords, @"\s+").Length;
-                if (kind == "multi_compile_instancing" || (count == 1 && kind.StartsWith("shader_feature", StringComparison.Ordinal)))
-                    count = 2;
-                variants = checked(variants * count);
-            }
-
-            Assert.That(variants, Is.LessThanOrEqualTo(budget), program.Value);
-        }
+        int variants = Water.Tests.EditMode.OceanShaderTestUtility.CountMaxPassVariants(source);
+        Assert.That(variants, Is.LessThanOrEqualTo(budget));
     }
 
     private T Track<T>(T item) where T : Object

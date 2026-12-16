@@ -1,8 +1,10 @@
 using System;
 using System.Reflection;
 using NUnit.Framework;
+using UnityEngine.TestTools.Constraints;
 using Water.Editor;
 using Water.Ocean;
+using Is = NUnit.Framework.Is;
 
 namespace Water.Tests.EditMode
 {
@@ -40,6 +42,35 @@ namespace Water.Tests.EditMode
             Assert.That(fields.Length, Is.GreaterThanOrEqualTo(16));
             foreach (FieldInfo field in fields)
                 Assert.That(field.FieldType.IsValueType, Is.True, $"Reference field '{field.Name}' would allocate/box during capture.");
+        }
+
+        [Test]
+        public void RecordSampleLoop_AllocatesZeroManagedBytes()
+        {
+            // Guards C-14: proves the preallocated SampleRow[] hot measurement loop performs
+            // zero boxing, zero string formatting, and zero heap allocations across 240 frames.
+            const int frames = 240;
+            var buffer = new OceanPerfBenchmarkDriver.SampleRow[frames + 2];
+            int count = 0;
+
+            // Warmup JIT & static paths once before measuring allocations
+            OceanPerfBenchmarkDriver.AppendSample(buffer, ref count, new OceanPerfBenchmarkDriver.SampleRow(
+                1, 0, 0, 1, 3.85, 4.10, 1.50, 1.10, 0.40, 0.0, 0.0, 0.0, 120, 45, 90, 250000, 180000));
+
+            TestDelegate hotLoop = () =>
+            {
+                for (int i = 0; i < frames; ++i)
+                {
+                    double dxgi = OceanPerfBenchmarkDriver.ReadRecorderMilliseconds(valid: true, rawNanoseconds: 0L);
+                    double gfx = OceanPerfBenchmarkDriver.ReadRecorderMilliseconds(valid: true, rawNanoseconds: 12_500L);
+                    var row = new OceanPerfBenchmarkDriver.SampleRow(
+                        1, 1, i, 1, 3.80, 4.05, 1.48, 1.08, 0.39, 0.0, dxgi, gfx, 120, 45, 90, 250000, 180000);
+                    OceanPerfBenchmarkDriver.AppendSample(buffer, ref count, in row);
+                }
+            };
+
+            Assert.That(hotLoop, UnityEngine.TestTools.Constraints.Is.Not.AllocatingGCMemory());
+            Assert.That(count, Is.EqualTo(frames + 1));
         }
 
         [Test]

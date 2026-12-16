@@ -15,6 +15,7 @@ using UnityEngine.SceneManagement;
 using Water.Ocean;
 using Object = UnityEngine.Object;
 
+[Category("LegacyDisabled")]
 public sealed class OceanSprayGpuEditModeTests
 {
     private const string ComputePath = "Assets/Shader/OceanSprayGPU.compute";

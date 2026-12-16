@@ -5,6 +5,18 @@ using UnityEngine.Rendering;
 
 public sealed class OceanLeanVarianceEditModeTests
 {
+    private Water.Tests.EditMode.OceanShaderGlobalsScope globalsScope;
+
+    [SetUp]
+    public void CaptureGlobals() => globalsScope = new Water.Tests.EditMode.OceanShaderGlobalsScope();
+
+    [TearDown]
+    public void RestoreGlobals()
+    {
+        globalsScope?.Dispose();
+        globalsScope = null;
+    }
+
     [Test]
     public void ComputeShader_SlopeSecondMoment_MatchesMip0AndProducesPositiveVarianceAtCoarseMip()
     {

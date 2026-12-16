@@ -396,6 +396,15 @@ namespace Water.Ocean
             EvaluateRigidbody(gpu ? time : CpuSimulationTime(), samples, applyForces: true);
         }
 
+        internal void StepRigidbodyWithCpuWavesForTest(double time)
+        {
+            if (body == null)
+                TryGetComponent(out body);
+            if (body == null)
+                return;
+            EvaluateRigidbody(time, ReadOnlySpan<BuoyancyProbeOutput>.Empty, applyForces: true);
+        }
+
         private void EvaluateRigidbody(double time, ReadOnlySpan<BuoyancyProbeOutput> samples, bool applyForces)
         {
             int count = ProbeCount;

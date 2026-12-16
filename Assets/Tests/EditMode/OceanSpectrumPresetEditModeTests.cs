@@ -7,10 +7,12 @@ public sealed class OceanSpectrumPresetEditModeTests
 {
     private OceanSpectrumPreset from;
     private OceanSpectrumPreset to;
+    private Water.Tests.EditMode.OceanShaderGlobalsScope globalsScope;
 
     [SetUp]
     public void SetUp()
     {
+        globalsScope = new Water.Tests.EditMode.OceanShaderGlobalsScope();
         from = ScriptableObject.CreateInstance<OceanSpectrumPreset>();
         from.bandWeights = new Vector4(-2f, 1f, 4f, -3f);
         from.foamOpacity = 0.5f;
@@ -35,6 +37,8 @@ public sealed class OceanSpectrumPresetEditModeTests
     {
         Object.DestroyImmediate(to);
         Object.DestroyImmediate(from);
+        globalsScope?.Dispose();
+        globalsScope = null;
     }
 
     [TestCase(-1f, 0f, 1f, 4f, 0.5f, 0.75f, 0f, 100f, 0.125f, 0.25f)]

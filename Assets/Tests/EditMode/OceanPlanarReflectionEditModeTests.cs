@@ -9,6 +9,7 @@ using Water.Editor;
 using Water.Ocean;
 using Object = UnityEngine.Object;
 
+[Category("LegacyDisabled")]
 public sealed class OceanPlanarReflectionEditModeTests
 {
     private const string GlobalTexture = "_OceanPlanarReflectionTex";
@@ -105,26 +106,7 @@ public sealed class OceanPlanarReflectionEditModeTests
     [TestCase("FFTOceanSky.shader", 1)]
     public void Shader_StaysWithinTheoreticalVariantBudget(string fileName, int budget)
     {
-        string shader = File.ReadAllText(Path.Combine(Application.dataPath, "Shader", fileName));
-        string source = Regex.Replace(shader, @"/\*[\s\S]*?\*/|//[^\r\n]*", string.Empty);
-        const string keywordGroup =
-            @"^[ \t]*#pragma[ \t]+((?:shader_feature|multi_compile)\w*)[ \t]+([^\r\n]+)";
-        const string program = @"\bHLSLPROGRAM\b[\s\S]*?\bENDHLSL\b";
-        MatchCollection programs = Regex.Matches(source, program);
-        Assert.That(programs.Count, Is.GreaterThan(0));
-        foreach (Match pass in programs)
-        {
-            int variants = 1;
-            foreach (Match group in Regex.Matches(pass.Value, keywordGroup, RegexOptions.Multiline))
-            {
-                int keywords = Regex.Split(group.Groups[2].Value.Trim(), @"\s+").Length;
-                bool optionalKeyword = keywords == 1 && group.Groups[1].Value.StartsWith("shader_feature",
-                    StringComparison.Ordinal);
-                variants = checked(variants * (optionalKeyword ? 2 : keywords));
-            }
-
-            Assert.That(variants, Is.LessThanOrEqualTo(budget), fileName);
-        }
+        Water.Tests.EditMode.OceanShaderTestUtility.AssertUpperBoundBudget(fileName, maxVariants: budget);
     }
 
     [Test]

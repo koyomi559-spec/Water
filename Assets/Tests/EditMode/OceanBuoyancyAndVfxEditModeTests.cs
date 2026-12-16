@@ -232,25 +232,7 @@ public class OceanBuoyancyAndVfxEditModeTests
     [TestCase("FFTOcean.shader", 2048)]
     public void ShaderHasNoUtf8BomAndStaysWithinItsAuthoredVariantBudget(string file, int budget)
     {
-        string path = Path.Combine(Application.dataPath, "Shader", file);
-        byte[] bytes = File.ReadAllBytes(path);
-        Assert.That(bytes.Take(3).SequenceEqual(new byte[] { 0xef, 0xbb, 0xbf }), Is.False);
-        string source = Regex.Replace(File.ReadAllText(path), @"/\*[\s\S]*?\*/|//[^\r\n]*", string.Empty);
-        MatchCollection programs = Regex.Matches(source, @"\bHLSLPROGRAM\b[\s\S]*?\bENDHLSL\b");
-        Assert.That(programs.Count, Is.GreaterThan(0));
-
-        foreach (Match program in programs)
-        {
-            int variants = 1;
-            foreach (Match pragma in Regex.Matches(program.Value,
-                @"^[ \t]*#pragma[ \t]+((?:shader_feature|multi_compile)\w*)[ \t]+([^\r\n]+)", RegexOptions.Multiline))
-            {
-                int keywords = Regex.Split(pragma.Groups[2].Value.Trim(), @"\s+").Length;
-                bool optional = pragma.Groups[1].Value.StartsWith("shader_feature", StringComparison.Ordinal);
-                variants = checked(variants * (optional && keywords == 1 ? 2 : keywords));
-            }
-            Assert.That(variants, Is.LessThanOrEqualTo(budget), file);
-        }
+        Water.Tests.EditMode.OceanShaderTestUtility.AssertUpperBoundBudget(file, maxVariants: budget);
     }
 
     [TestCase("Buoy_Hull", -1.75f, 1.05f, 1.55f)]

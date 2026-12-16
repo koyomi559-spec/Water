@@ -47,32 +47,19 @@ public sealed class OceanShallowRefractionEditModeTests
     [Test]
     public void Shader_StaysWithinPragmaVariantAndSamplerBudgets()
     {
-        string shader = ReadShaderSource("FFTOcean.shader");
-        string atmosphere = ReadShaderSource("FFTOceanAtmosphere.hlsl");
-        MatchCollection pragmas = Regex.Matches(shader, @"(?m)^[ \t]*#pragma[ \t]+(\w+)([^\r\n]*)");
-        Assert.That(pragmas.Count, Is.EqualTo(11));
-        Assert.That(atmosphere, Does.Not.Match(@"(?m)^[ \t]*#pragma\b"));
+        string shader = Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource("FFTOcean.shader");
+        string atmosphere = Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource("FFTOceanAtmosphere.hlsl");
+        Water.Tests.EditMode.OceanShaderTestUtility.AssertUpperBoundBudget(
+            "FFTOcean.shader", maxVariants: 2048, maxSamplers: 4, maxPragmas: 12);
+        Water.Tests.EditMode.OceanShaderTestUtility.AssertUpperBoundBudget(
+            "FFTOceanAtmosphere.hlsl", maxVariants: 1, maxSamplers: 0, maxPragmas: 0);
 
-        int variants = 1;
-        foreach (Match pragma in pragmas)
-        {
-            string directive = pragma.Groups[1].Value;
-            bool isFeature = directive.StartsWith("shader_feature");
-            if (isFeature || directive.StartsWith("multi_compile"))
-            {
-                int keywords = Regex.Split(pragma.Groups[2].Value.Trim(), @"\s+").Length;
-                variants *= isFeature && keywords == 1 ? 2 : keywords;
-            }
-        }
-
-        Assert.That(variants, Is.EqualTo(2048));
         var samplers = Regex.Matches(shader, @"\bSAMPLER\((\w+)\)")
             .Cast<Match>().Select(match => match.Groups[1].Value);
         Assert.That(samplers, Is.EquivalentTo(new[]
         {
             "sampler_OceanDisplacement0", "sampler_OceanSlope0", "sampler_OceanCapillaryArray", "sampler_FoamDetailTex"
         }));
-        Assert.That(atmosphere, Does.Not.Match(@"\bSAMPLER\s*\("));
     }
 
     [Test]

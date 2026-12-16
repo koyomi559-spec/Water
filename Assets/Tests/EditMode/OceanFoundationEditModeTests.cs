@@ -8,6 +8,18 @@ using Object = UnityEngine.Object;
 
 public sealed class OceanFoundationEditModeTests
 {
+    private Water.Tests.EditMode.OceanShaderGlobalsScope globalsScope;
+
+    [SetUp]
+    public void CaptureGlobals() => globalsScope = new Water.Tests.EditMode.OceanShaderGlobalsScope();
+
+    [TearDown]
+    public void RestoreGlobals()
+    {
+        globalsScope?.Dispose();
+        globalsScope = null;
+    }
+
     [TestCase(-1e20f, 1e20f)]
     [TestCase(1e20f, -1e20f)]
     public void WindSpectrum_ShapeAndSpreading_AreFiniteAndClamped(float windSpeed, float fetch)

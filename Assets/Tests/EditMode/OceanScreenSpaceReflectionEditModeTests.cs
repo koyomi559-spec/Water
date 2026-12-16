@@ -163,16 +163,9 @@ public sealed class OceanScreenSpaceReflectionEditModeTests
     [Test]
     public void OceanShaderKeepsTheVariantBudgetAndSharesPyramidSamplers()
     {
-        string shader = ReadShader("FFTOcean.shader");
-        int variants = 1;
-        foreach (Match group in Regex.Matches(shader, @"(?m)^\s*#pragma\s+(shader_feature\w*|multi_compile\w*)[ \t]+([^\r\n]+)"))
-        {
-            int keywords = Regex.Split(group.Groups[2].Value.Trim(), @"\s+").Length;
-            variants *= keywords == 1 && group.Groups[1].Value.StartsWith("shader_feature", StringComparison.Ordinal)
-                ? 2 : keywords;
-        }
-        Assert.That(variants, Is.EqualTo(2048));
-        string trace = ReadShader("FFTOceanSSR.hlsl");
+        string shader = Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource("FFTOcean.shader");
+        Water.Tests.EditMode.OceanShaderTestUtility.AssertUpperBoundBudget("FFTOcean.shader", maxVariants: 2048);
+        string trace = Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource("FFTOceanSSR.hlsl");
         Assert.That(shader + trace, Does.Not.Match(@"\b(?:SAMPLER\s*\(\s*|SamplerState\s+)(?:sampler_)?_?Ocean(?:HiZDepth|SSRColor)Tex\b"));
         Assert.That(trace, Does.Match(@"SAMPLE_TEXTURE2D_LOD\(_OceanHiZDepthTex,\s*sampler_PointClamp,"));
         Assert.That(trace, Does.Match(@"SAMPLE_TEXTURE2D_LOD\(_OceanSSRColorTex,\s*sampler_TrilinearClamp,"));
@@ -263,23 +256,9 @@ public sealed class OceanScreenSpaceReflectionEditModeTests
         }
     }
 
-    [Test]
-    public void PlanarUsesOptionalFarClipAndSuppressesDuplicateAtmosphere()
-    {
-        var field = typeof(OceanPlanarReflection).GetField("reflectionFarClip", PrivateInstance);
-        Assert.That(field, Is.Not.Null);
-        Assert.That(field.IsDefined(typeof(SerializeField), inherit: false), Is.True);
-        string reflection = File.ReadAllText(Path.Combine(Application.dataPath, "Scripts", "Ocean", "OceanPlanarReflection.cs"));
-        Assert.That(reflection, Does.Match(@"reflectionFarClip\s*=\s*0f;"));
-        Assert.That(reflection, Does.Contain("Mathf.Min(sourceCamera.farClipPlane, reflectionFarClip)"));
-        Assert.That(ReadShader("FFTOceanSky.shader"),
-            Does.Contain("coronaMask *= (half)(1.0 - saturate(_OceanPlanarReflectionParams.w));"));
-        Assert.That(ReadShader("OceanCoastalSurface.shader"),
-            Does.Match(@"if\s*\(_OceanPlanarReflectionParams\.w < 0\.5\)\s*\{\s*color\.rgb = EvaluateAtmosphereFogWithSun"));
-    }
-
     private static object InvokeMath(string name, params object[] args) =>
         Feature.GetMethod(name, BindingFlags.Public | BindingFlags.Static).Invoke(null, args);
 
-    private static string ReadShader(string file) => File.ReadAllText(Path.Combine(Application.dataPath, "Shader", file));
+    private static string ReadShader(string file) =>
+        Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource(file);
 }

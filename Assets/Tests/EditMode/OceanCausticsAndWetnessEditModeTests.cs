@@ -79,26 +79,7 @@ public sealed class OceanCausticsAndWetnessEditModeTests
     [TestCase("OceanCoastalSurface.shader", 16)]
     public void Shader_StaysWithinVariantBudget(string fileName, int budget)
     {
-        string source = File.ReadAllText(Path.Combine(Application.dataPath, "Shader", fileName));
-        source = Regex.Replace(source, @"/\*[\s\S]*?\*/|//[^\r\n]*", string.Empty);
-        MatchCollection programs = Regex.Matches(source, @"\bHLSLPROGRAM\b[\s\S]*?\bENDHLSL\b");
-        Assert.That(programs.Count, Is.GreaterThan(0));
-
-        foreach (Match program in programs)
-        {
-            int variants = 1;
-            foreach (Match group in Regex.Matches(program.Value,
-                @"^[ \t]*#pragma[ \t]+((?:shader_feature|multi_compile)\w*)[ \t]+([^\r\n]+)", RegexOptions.Multiline))
-            {
-                int keywords = Regex.Split(group.Groups[2].Value.Trim(), @"\s+").Length;
-                if (keywords == 1 && group.Groups[1].Value.StartsWith("shader_feature", StringComparison.Ordinal))
-                    keywords = 2;
-
-                variants = checked(variants * keywords);
-            }
-
-            Assert.That(variants, Is.LessThanOrEqualTo(budget), fileName);
-        }
+        Water.Tests.EditMode.OceanShaderTestUtility.AssertUpperBoundBudget(fileName, maxVariants: budget);
     }
 
     [Test]

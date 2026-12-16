@@ -137,6 +137,12 @@ namespace Water.Ocean
         internal static double ReadRecorderMilliseconds(bool valid, long rawNanoseconds) =>
             valid ? rawNanoseconds * 1e-6 : -1.0;
 
+        internal static void AppendSample(SampleRow[] buffer, ref int count, in SampleRow row)
+        {
+            if (buffer != null && count < buffer.Length)
+                buffer[count++] = row;
+        }
+
         internal static bool IsFreshFrameTiming(uint got, ulong cpuTimeFrameComplete, ref ulong lastTimestamp)
         {
             if (got == 0)
@@ -628,14 +634,11 @@ namespace Water.Ocean
             long triangles = trianglesRec.Valid ? trianglesRec.LastValue : -1;
             long vertices = verticesRec.Valid ? verticesRec.LastValue : -1;
 
-            if (sampleCount < samples.Length)
-            {
-                samples[sampleCount++] = new SampleRow(
-                    step.BlockIndex, step.VariantCode, phaseFrame, status,
-                    gpuMs, frameMs, cpuMs, cpuMainMs, cpuRenderMs,
-                    cpuPresentWaitMs, dxgiWaitMs, gfxPresentWaitMs,
-                    drawCalls, setPass, batches, triangles, vertices);
-            }
+            AppendSample(samples, ref sampleCount, new SampleRow(
+                step.BlockIndex, step.VariantCode, phaseFrame, status,
+                gpuMs, frameMs, cpuMs, cpuMainMs, cpuRenderMs,
+                cpuPresentWaitMs, dxgiWaitMs, gfxPresentWaitMs,
+                drawCalls, setPass, batches, triangles, vertices));
 
             phaseFrame++;
             if (phaseFrame >= framesPerState)

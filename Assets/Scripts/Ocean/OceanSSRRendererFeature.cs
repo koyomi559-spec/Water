@@ -26,6 +26,8 @@ namespace Water.Ocean
 
         private PyramidPass pass;
 
+        internal int ActiveCameraCacheCount => pass != null ? pass.ActiveCameraCount : 0;
+
         public static Vector2Int ComputeHalfResolution(int fullWidth, int fullHeight) =>
             ComputeMipSize(fullWidth, fullHeight, 1);
 
@@ -154,6 +156,8 @@ namespace Water.Ocean
             private readonly OceanSSRRendererFeature feature;
             private readonly Dictionary<Camera, CameraPyramids> cameras = new Dictionary<Camera, CameraPyramids>();
             private readonly List<Camera> expiredCameras = new List<Camera>();
+
+            internal int ActiveCameraCount => cameras.Count;
             private readonly int[] sizes = new int[4];
             private ComputeShader kernelSource;
             private int buildDepthKernel, downsampleDepthKernel, buildColorKernel, downsampleColorKernel;

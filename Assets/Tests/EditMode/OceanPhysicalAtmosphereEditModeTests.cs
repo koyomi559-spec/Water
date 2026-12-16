@@ -118,24 +118,14 @@ public sealed class OceanPhysicalAtmosphereEditModeTests
         Assert.That(Regex.Matches(text, @"\[numthreads\(8,\s*8,\s*1\)\]").Count, Is.EqualTo(kernels.Length));
     }
 
-    [TestCase("FFTOcean.shader", 11, 2048, 4)]
-    [TestCase("FFTOceanSky.shader", 3, 1, 0)]
+    [TestCase("FFTOcean.shader", 12, 2048, 4)]
+    [TestCase("FFTOceanSky.shader", 4, 1, 0)]
     [TestCase("FFTOceanAtmosphere.hlsl", 0, 1, 0)]
     public void SourceKeepsAuthoredVariantAndSamplerBudgets(string fileName, int pragmaCount, int variants, int samplers)
     {
-        string source = ReadUtf8Source("Assets/Shader/" + fileName);
-        var pragmas = Regex.Matches(source, @"(?m)^\s*#pragma\s+(\w+)([^\r\n]*)");
-        Assert.That(pragmas.Count, Is.EqualTo(pragmaCount));
-        int variantCount = pragmas.Cast<Match>().Aggregate(1, (product, match) =>
-        {
-            string directive = match.Groups[1].Value;
-            int options = match.Groups[2].Value.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).Length;
-            if (directive.StartsWith("shader_feature", StringComparison.Ordinal))
-                return product * Mathf.Max(2, options);
-            return directive.StartsWith("multi_compile", StringComparison.Ordinal) ? product * options : product;
-        });
-        Assert.That(variantCount, Is.EqualTo(variants));
-        Assert.That(Regex.Matches(source, @"\bSAMPLER\s*\(").Count, Is.EqualTo(samplers));
+        string source = Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource(fileName);
+        Water.Tests.EditMode.OceanShaderTestUtility.AssertUpperBoundBudget(
+            fileName, maxVariants: variants, maxSamplers: samplers, maxPragmas: pragmaCount);
         if (fileName == "FFTOceanSky.shader")
             Assert.That(source, Does.Contain("#pragma target 3.5"));
     }

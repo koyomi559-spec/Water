@@ -22,16 +22,31 @@ public sealed class OceanUnderwaterCausticsEditModeTests
     private const int Size = 256;
     private const BindingFlags InstanceField = BindingFlags.Instance | BindingFlags.NonPublic;
     private readonly List<Object> createdObjects = new List<Object>();
+    private Water.Tests.EditMode.OceanShaderGlobalsScope globalsScope;
+
+    [SetUp]
+    public void CaptureGlobals()
+    {
+        globalsScope = new Water.Tests.EditMode.OceanShaderGlobalsScope();
+    }
 
     [TearDown]
     public void DestroyTemporaryObjects()
     {
-        for (int i = createdObjects.Count - 1; i >= 0; i--)
+        try
         {
-            if (createdObjects[i] != null)
-                Object.DestroyImmediate(createdObjects[i]);
+            for (int i = createdObjects.Count - 1; i >= 0; i--)
+            {
+                if (createdObjects[i] != null)
+                    Object.DestroyImmediate(createdObjects[i]);
+            }
+            createdObjects.Clear();
         }
-        createdObjects.Clear();
+        finally
+        {
+            globalsScope?.Dispose();
+            globalsScope = null;
+        }
     }
 
     [Test]
@@ -128,15 +143,9 @@ public sealed class OceanUnderwaterCausticsEditModeTests
     [Test]
     public void Shader_ReusesTheSamplerAndVariantBudgetsAndRedistributesRefractedFlux()
     {
-        string source = ReadUtf8WithoutBom(ShaderPath);
-        MatchCollection pragmas = Regex.Matches(source, @"(?m)^[ \t]*#pragma[ \t]+(\w+)([^\r\n]*)");
-        Assert.That(pragmas.Count, Is.EqualTo(11));
-
-        var variantPragmas = pragmas.Cast<Match>().Where(match =>
-            match.Groups[1].Value.StartsWith("multi_compile") || match.Groups[1].Value.StartsWith("shader_feature"));
-        int variants = variantPragmas.Aggregate(1, (product, match) =>
-            product * Mathf.Max(2, Regex.Split(match.Groups[2].Value.Trim(), @"\s+").Length));
-        Assert.That(variants, Is.EqualTo(2048));
+        string source = Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource(ShaderPath);
+        Water.Tests.EditMode.OceanShaderTestUtility.AssertUpperBoundBudget(
+            ShaderPath, maxVariants: 2048, maxSamplers: 4, maxPragmas: 12);
 
         var samplers = Regex.Matches(source, @"\bSAMPLER\s*\((\w+)\)").Cast<Match>()
             .Select(match => match.Groups[1].Value);

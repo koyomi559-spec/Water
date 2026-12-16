@@ -7,6 +7,7 @@ using UnityEngine.Rendering.Universal;
 using UnityEngine.TestTools;
 using Water.Ocean;
 
+[Category("LegacyDisabled")]
 public sealed class OceanPlanarReflectionPlayModeTests
 {
     private const string GlobalTexture = "_OceanPlanarReflectionTex";

@@ -80,24 +80,17 @@ namespace Water.Tests.EditMode
         [TestCase(WetnessInclude)]
         public void SourceIsUtf8WithoutBom(string fileName)
         {
-            var bytes = File.ReadAllBytes(ShaderPath(fileName));
-            Assert.That(bytes.Take(3), Is.Not.EqualTo(new byte[] { 0xEF, 0xBB, 0xBF }));
-            Assert.DoesNotThrow(() => new UTF8Encoding(false, true).GetCharCount(bytes));
+            OceanShaderTestUtility.ReadShaderSource(fileName);
         }
 
         [Test]
         public void CoastalShaderCompilesAndStaysWithinPassSamplerAndVariantBudget()
         {
-            string source = ReadShader(CoastalShader);
-            Assert.That(Regex.Matches(source, @"(?m)^\s*#pragma\b").Count, Is.LessThanOrEqualTo(18));
+            string source = OceanShaderTestUtility.ReadShaderSource(CoastalShader);
+            OceanShaderTestUtility.AssertUpperBoundBudget(CoastalShader, maxVariants: 16, maxSamplers: 1, maxPragmas: 18, expectedMinPasses: 5);
             Assert.That(source, Does.Contain("_SCREEN_SPACE_OCCLUSION"));
-            Assert.That(Regex.Matches(source, @"\bSAMPLER\s*\(").Count, Is.EqualTo(1));
             Assert.That(source, Does.Contain("SAMPLER(sampler_BaseMap);"));
-            Assert.That(ReadShader(WetnessInclude), Does.Not.Match(@"\bSAMPLER\s*\("));
-            Assert.That(Regex.Matches(source, @"(?m)^\s*Pass\s*\{").Count, Is.EqualTo(5));
-            int maxVariants = Regex.Matches(source, @"\bHLSLPROGRAM\b([\s\S]*?)\bENDHLSL\b")
-                .Cast<Match>().Select(block => CountVariants(block.Groups[1].Value)).Max();
-            Assert.That(maxVariants, Is.LessThanOrEqualTo(16));
+            Assert.That(OceanShaderTestUtility.CountSamplers(OceanShaderTestUtility.ReadShaderSource(WetnessInclude)), Is.Zero);
 
             Assert.That(material.passCount, Is.EqualTo(5));
             Assert.That(material.shader.isSupported, Is.True);
@@ -149,23 +142,6 @@ namespace Water.Tests.EditMode
             Assert.That(source, Does.Not.Match(@"\b(?:positionWS|worldPos)\.y\s*[<>]=?\s*0(?:\.0+)?(?:[fh])?\b"));
         }
 
-        private static string ShaderPath(string fileName) => Path.Combine(Application.dataPath, "Shader", fileName);
-
-        private static string ReadShader(string fileName) => File.ReadAllText(ShaderPath(fileName));
-
-        private static int CountVariants(string program)
-        {
-            int variants = 1;
-            foreach (Match pragma in Regex.Matches(program,
-                         @"(?m)^[ \t]*#pragma[ \t]+((?:multi_compile|shader_feature)\w*)[ \t]*([^\r\n]*)"))
-            {
-                int options = pragma.Groups[2].Value
-                    .Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Length;
-                bool feature = pragma.Groups[1].Value.StartsWith("shader_feature", StringComparison.Ordinal);
-                variants *= Math.Max(feature ? 2 : 1, options);
-            }
-
-            return variants;
-        }
+        private static string ReadShader(string fileName) => OceanShaderTestUtility.ReadShaderSource(fileName);
     }
 }

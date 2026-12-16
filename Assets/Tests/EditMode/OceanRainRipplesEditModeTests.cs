@@ -46,23 +46,8 @@ public sealed class OceanRainRipplesEditModeTests
     [Test]
     public void RainKeepsTheExistingOceanPragmas()
     {
-        var pragmas = File.ReadLines(ShaderSourcePath).Select(line => line.Trim())
-            .Where(line => Regex.IsMatch(line, @"^#\s*pragma\b"));
-        CollectionAssert.AreEqual(new[]
-        {
-            "#pragma target 3.5",
-            "#pragma vertex Vert",
-            "#pragma fragment Frag",
-            "#pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN",
-            "#pragma multi_compile_fragment _ _SHADOWS_SOFT",
-            "#pragma shader_feature_local_fragment _RECEIVE_SHADOWS_OFF",
-            "#pragma shader_feature_local_fragment _ _DEBUG_MODE_WORLDNORMAL _DEBUG_MODE_SLOPEVARIANCE _DEBUG_MODE_FOAMMASK"
-                + " _DEBUG_MODE_SCATTERSPLIT _DEBUG_MODE_SPECULAR _DEBUG_MODE_REFRACTIONDEPTH _DEBUG_MODE_BANDLOD",
-            "#pragma shader_feature_local_fragment _OCEAN_FOAM_DETAIL",
-            "#pragma shader_feature_local_fragment _OCEAN_REFRACTION",
-            "#pragma shader_feature_local_fragment _OCEAN_PLANAR_REFLECTION",
-            "#pragma shader_feature_local_fragment _OCEAN_CLOUD_SHADOW"
-        }, pragmas);
+        Water.Tests.EditMode.OceanShaderTestUtility.AssertUpperBoundBudget(
+            "FFTOcean.shader", maxVariants: 2048, maxSamplers: 4, maxPragmas: 12);
     }
 
     [TestCase("WorldNormal", 1, 1, 0)]

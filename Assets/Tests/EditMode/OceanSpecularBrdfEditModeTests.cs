@@ -12,7 +12,17 @@ using Water.Editor;
 public sealed class OceanSpecularBrdfEditModeTests
 {
     private const string ShaderPath = "Assets/Shader/FFTOcean.shader";
-    private static string ShaderSourcePath => Path.Combine(Application.dataPath, "Shader", "FFTOcean.shader");
+    private Water.Tests.EditMode.OceanShaderGlobalsScope globalsScope;
+
+    [SetUp]
+    public void CaptureGlobals() => globalsScope = new Water.Tests.EditMode.OceanShaderGlobalsScope();
+
+    [TearDown]
+    public void RestoreGlobals()
+    {
+        globalsScope?.Dispose();
+        globalsScope = null;
+    }
 
     [Test]
     public void BrdfLibraryIsBomFreeAndUsesNoShaderResources()
@@ -49,8 +59,9 @@ public sealed class OceanSpecularBrdfEditModeTests
     [Test]
     public void OceanShaderEvaluatesBrdfFromFinalNormalWithinExistingVariantBudget()
     {
-        string source = File.ReadAllText(ShaderSourcePath);
-        Assert.That(Regex.Matches(source, @"(?m)^\s*#\s*pragma\b").Count, Is.EqualTo(11));
+        string source = Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource(ShaderPath);
+        Water.Tests.EditMode.OceanShaderTestUtility.AssertUpperBoundBudget(
+            ShaderPath, maxVariants: 2048, maxSamplers: 4, maxPragmas: 12);
         Assert.That(source, Does.Contain("#include \"FFTOceanBrdf.hlsl\""));
         Assert.That(source, Does.Not.Match(@"\b(?:Beckmann|SmithLambda|kMaxSunSpecular)\b"));
 
@@ -68,7 +79,7 @@ public sealed class OceanSpecularBrdfEditModeTests
     [Test]
     public void ReflectionAndPlanarRoughnessComeOnlyFromScalarLean()
     {
-        string source = File.ReadAllText(ShaderSourcePath);
+        string source = Water.Tests.EditMode.OceanShaderTestUtility.ReadShaderSource(ShaderPath);
         string litWater = FindFunction(source, "EvaluateLitWater");
         string reflection = FindFunction(source, "EvaluateOceanReflection");
         string planar = FindFunction(source, "SamplePlanarReflection");

@@ -63,6 +63,8 @@ namespace Water.Ocean
 
         private readonly Dictionary<Camera, CameraTemporalState> cameraStates = new Dictionary<Camera, CameraTemporalState>();
         private readonly List<Camera> expiredCameras = new List<Camera>();
+
+        internal int ActiveCameraCacheCount => cameraStates.Count;
         private readonly Vector4[] lightPositions = new Vector4[MaxLights];
         private readonly Vector4[] lightColors = new Vector4[MaxLights];
         private readonly Vector4[] lightDirections = new Vector4[MaxLights];
