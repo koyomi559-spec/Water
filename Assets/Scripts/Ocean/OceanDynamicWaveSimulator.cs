@@ -206,21 +206,143 @@ namespace Water.Ocean
 
         public bool WarmupDeterministicForProbe(Camera camera, int warmupSteps, float fixedDt)
         {
+            Camera focusCamera = camera != null
+                ? camera
+                : (Camera.main != null && Camera.main.gameObject.scene == gameObject.scene ? Camera.main : null);
             if (!(fixedDt > 0f && fixedDt <= float.MaxValue) || !CanSimulate()
-                || !TryGetOrigin(FocusPosition(camera != null ? camera : Camera.main), out Vector2Int focusOrigin))
+                || !TryGetOrigin(FocusPosition(focusCamera), out Vector2Int focusOrigin))
                 return false;
 
             ClearTextures();
             accumulator = 0d;
             originCell = focusOrigin;
             hasOrigin = true;
-            int count = CollectInteractors();
+            int count = CollectInteractorsForDeterministicProbe();
             int steps = Mathf.Clamp(warmupSteps, 0, 60);
             if (count > 0 && steps > 0)
-                Advance(steps, fixedDt, focusOrigin, count);
+                AdvanceSweptWarmup(steps, fixedDt, focusOrigin, count);
             probeFrozen = true;
             Publish();
             return true;
+        }
+
+        private int CollectInteractorsForDeterministicProbe()
+        {
+            float seaLevel = oceanSurface != null ? oceanSurface.transform.position.y : transform.position.y;
+            var sources = OceanWaveInteractor.ActiveInteractors;
+            int count = 0;
+            for (int i = 0; i < sources.Count && count < MaxInteractors; i++)
+            {
+                OceanWaveInteractor source = sources[i];
+                if (source == null || source.gameObject.scene != gameObject.scene)
+                    continue;
+                if (source.TryBuildInteractorData(seaLevel, out interactorData[count]))
+                {
+                    count++;
+                    continue;
+                }
+
+                // EditMode 确定性抓拍时，巡航船无 PlayMode 位移差分，按其预设巡航速度合成确定性交互源（C-42）。
+                if (source.TryGetComponent(out OceanWakeCruiseController cruiser) && cruiser.isActiveAndEnabled)
+                {
+                    Vector3 cruiseVelocity = cruiser.GetDeterministicVelocity();
+                    if (cruiseVelocity.sqrMagnitude > 0.25f
+                        && source.TryBuildInteractorDataWithVelocity(seaLevel, cruiseVelocity, out interactorData[count]))
+                        count++;
+                }
+            }
+            return count;
+        }
+
+        private void AdvanceSweptWarmup(int steps, float dt, Vector2Int focusOrigin, int count)
+        {
+            bool anyMoving = false;
+            Span<Vector2> finalXZ = stackalloc Vector2[count];
+            Span<Vector2> velXZ = stackalloc Vector2[count];
+            for (int k = 0; k < count; k++)
+            {
+                finalXZ[k] = new Vector2(interactorData[k].positionRadius.x, interactorData[k].positionRadius.z);
+                velXZ[k] = new Vector2(interactorData[k].velocityStrength.x, interactorData[k].velocityStrength.z);
+                if (velXZ[k].sqrMagnitude > 0.25f)
+                    anyMoving = true;
+            }
+
+            if (!anyMoving)
+            {
+                Advance(steps, dt, focusOrigin, count);
+                return;
+            }
+
+            PrepareWindow(focusOrigin, moving: true);
+            Vector2 minXZ = WindowMinXZ;
+            compute.SetVector("_WindowMinXZ", new Vector4(minXZ.x, minXZ.y, 0f, 0f));
+            compute.SetInt("_Resolution", Resolution);
+            compute.SetFloat("_CellSize", cellSize);
+            compute.SetFloat("_ObstacleDepthThreshold", Nonnegative(obstacleDepthThreshold));
+            Texture coast = Shader.GetGlobalTexture(CoastalFieldTexId);
+            compute.SetVector(CoastalFieldBoundsId, Shader.GetGlobalVector(CoastalFieldBoundsId));
+            compute.SetVector(CoastalFieldParamsId, coast != null ? Shader.GetGlobalVector(CoastalFieldParamsId) : Vector4.zero);
+            Texture coastTexture = coast != null ? coast : Texture2D.blackTexture;
+
+            compute.SetFloat("_SpongeWidth", Mathf.Clamp(Nonnegative(spongeWidth), 0.08f, 0.12f));
+            compute.SetFloat("_SpongeStrength", Nonnegative(spongeStrength));
+            compute.SetFloat("_MaxWaveAmplitude", Mathf.Min(Nonnegative(maxWaveAmplitude), 65504f));
+            compute.SetBuffer(stepKernel, "_WaveInteractors", interactorBuffer);
+            compute.SetTexture(stepKernel, CoastalFieldTexId, coastTexture);
+            compute.SetInt("_InteractorCount", count);
+            compute.SetFloat("_FixedDt", dt);
+            compute.SetFloat("_WaveSpeed", Mathf.Min(Nonnegative(waveSpeed), MaxSafeCfl * Mathf.Max(cellSize, 1e-3f) / dt));
+            compute.SetFloat("_WaveDamping", Nonnegative(waveDamping));
+            compute.SetFloat("_FoamDecayRate", Nonnegative(foamDecayRate));
+
+            // 沿 -velocity 回溯预铺至少 4 秒 Kelvin 轨迹，确保确定性 Lookdev 抓拍产出完整 19.47° V 字尾迹（C-42 / V-07）。
+            float sweDuration = steps * dt;
+            const float minWakeDuration = 4.0f;
+            if (sweDuration < minWakeDuration)
+            {
+                const float preStepDt = 0.1f;
+                int preSteps = Mathf.CeilToInt((minWakeDuration - sweDuration) / preStepDt);
+                float actualPreDt = (minWakeDuration - sweDuration) / preSteps;
+                for (int p = 0; p < preSteps; p++)
+                {
+                    float remaining = (minWakeDuration - p * actualPreDt);
+                    for (int k = 0; k < count; k++)
+                    {
+                        Vector2 swept = finalXZ[k] - velXZ[k] * remaining;
+                        interactorData[k].positionRadius.x = swept.x;
+                        interactorData[k].positionRadius.z = swept.y;
+                    }
+                    StepTrails(actualPreDt, count);
+                }
+            }
+
+            // 最后 steps 步同步推进 SWE 近场涟漪与轨迹，末步精确回到船体当前世界位置 finalXZ。
+            for (int i = 0; i < steps; i++)
+            {
+                float remaining = (steps - 1 - i) * dt;
+                for (int k = 0; k < count; k++)
+                {
+                    Vector2 swept = finalXZ[k] - velXZ[k] * remaining;
+                    interactorData[k].positionRadius.x = swept.x;
+                    interactorData[k].positionRadius.z = swept.y;
+                }
+                interactorBuffer.SetData(interactorData, 0, 0, count);
+                StepTrails(dt, count);
+                compute.SetInts("_WindowShiftTexels", windowShift);
+                BindInput(stepKernel);
+                compute.SetTexture(stepKernel, StateOutId, stateB);
+                compute.SetTexture(stepKernel, FoamOutId, foamB);
+                compute.Dispatch(stepKernel, ThreadGroups, ThreadGroups, 1);
+                (stateA, stateB) = (stateB, stateA);
+                (foamA, foamB) = (foamB, foamA);
+                windowShift[0] = windowShift[1] = 0;
+            }
+
+            UploadTrails();
+            BindInput(resolveKernel);
+            compute.SetTexture(resolveKernel, CoastalFieldTexId, coastTexture);
+            compute.SetTexture(resolveKernel, OutputId, outputTexture);
+            compute.Dispatch(resolveKernel, ThreadGroups, ThreadGroups, 1);
         }
 
         private bool CanSimulate()
@@ -327,9 +449,10 @@ namespace Water.Ocean
                 compute.SetFloat("_WaveSpeed", Mathf.Min(Nonnegative(waveSpeed), MaxSafeCfl * Mathf.Max(cellSize, 1e-3f) / dt));
                 compute.SetFloat("_WaveDamping", Nonnegative(waveDamping));
                 compute.SetFloat("_FoamDecayRate", Nonnegative(foamDecayRate));
+                // 将 StepTrails 移出 SWE 子步循环，防止 <30 FPS 多子步下在静态坐标反复老化轨迹（C-42）。
+                StepTrails(dt * steps, count);
                 for (int i = 0; i < steps; i++)
                 {
-                    StepTrails(dt, count);
                     compute.SetInts("_WindowShiftTexels", windowShift);
                     BindInput(stepKernel);
                     compute.SetTexture(stepKernel, StateOutId, stateB);

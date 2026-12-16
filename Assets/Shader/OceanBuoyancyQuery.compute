@@ -238,15 +238,44 @@ void CS_QueryBuoyancyProbes(uint3 id : SV_DispatchThreadID)
     float2 queryXZ = input.xy;
     float3 mip = clamp(log2(max(1.0, input.z * _BandTexelsPerMeter.xyz)), 0.0, 4.0);
 
+    // 4 步欠松弛固定点迭代（阻尼 0.7）+ 最小残差择优 + 8m 最大反演偏移钳制，
+    // 消除陡浪/碎浪下无阻尼 Picard 震荡或发散（C-13）。
     float2 restXZ = queryXZ;
+    float2 bestRestXZ = queryXZ;
+    float4 bestSurface = SampleWaveDisp(queryXZ, mip);
+    float bestResidual = length(bestSurface.xz);
+
     [unroll]
-    for (int k = 0; k < 3; ++k)
+    for (int k = 0; k < 4; ++k)
     {
-        float3 displacement = SampleWaveDisp(restXZ, mip).xyz;
-        restXZ = queryXZ - displacement.xz;
+        float4 candidate = k == 0 ? bestSurface : SampleWaveDisp(restXZ, mip);
+        float2 error = restXZ + candidate.xz - queryXZ;
+        float residual = length(error);
+        if (residual < bestResidual)
+        {
+            bestResidual = residual;
+            bestRestXZ = restXZ;
+            bestSurface = candidate;
+        }
+        float2 nextRest = restXZ - error * 0.7;
+        float2 offset = nextRest - queryXZ;
+        float offsetLenSq = dot(offset, offset);
+        if (offsetLenSq > 64.0)
+            nextRest = queryXZ + offset * (8.0 * rsqrt(offsetLenSq));
+        restXZ = nextRest;
     }
 
-    float4 surface = SampleWaveDisp(restXZ, mip);
+    float4 finalCandidate = SampleWaveDisp(restXZ, mip);
+    float finalResidual = length(restXZ + finalCandidate.xz - queryXZ);
+    if (finalResidual < bestResidual)
+    {
+        bestResidual = finalResidual;
+        bestRestXZ = restXZ;
+        bestSurface = finalCandidate;
+    }
+
+    restXZ = bestRestXZ;
+    float4 surface = bestSurface;
     float eps = clamp(input.z * 0.5, 0.35, 2.0);
     float2 dx = float2(eps, 0.0);
     float2 dz = dx.yx;
@@ -261,6 +290,7 @@ void CS_QueryBuoyancyProbes(uint3 id : SV_DispatchThreadID)
 
     BuoyancyProbeOutput result;
     result.heightDispFoam = float4(_SeaLevelY + surface.y, surface.xz, surface.w);
-    result.normalAndFpiShift = float4(normal, length(queryXZ - restXZ));
+    // W 通道输出真实固定点收敛残差 length(restXZ + dispXZ - queryXZ)（C-13）。
+    result.normalAndFpiShift = float4(normal, bestResidual);
     _BuoyancyProbeOutputs[index] = result;
 }

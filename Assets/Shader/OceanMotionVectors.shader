@@ -32,6 +32,7 @@ Shader "Hidden/Water/Ocean Motion Vectors"
             float4 _OceanShoreDampParams;
             float4 _OceanDynamicWaveBounds;
             float4 _OceanDynamicWaveParams;
+            float _DynamicWaveHeightStrength;
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BandTiling, _BandTexelOffset, _BandWeight, _GridCenter;
@@ -112,14 +113,15 @@ Shader "Hidden/Water/Ocean Motion Vectors"
                 float3 basePositionWS = rest + offset * displacementScale + coastalOffset;
                 float3 positionWS = basePositionWS;
                 UNITY_BRANCH
-                if (_OceanDynamicWaveParams.x > 0.5 && _OceanDynamicWaveParams.y > 0.001)
+                if (_OceanDynamicWaveParams.x > 0.5 && _OceanDynamicWaveParams.y > 0.001
+                    && _DynamicWaveHeightStrength > 0.001)
                 {
                     float2 uv = (basePositionWS.xz - _OceanDynamicWaveBounds.xy) * _OceanDynamicWaveBounds.zw;
                     float2 edge = min(uv, 1.0 - uv);
                     float fade = smoothstep(0.0, 0.08, min(edge.x, edge.y));
                     if (fade > 0.0)
                         positionWS.y += SAMPLE_TEXTURE2D_LOD(_OceanDynamicWaveTex, sampler_LinearClamp, uv, 0).r
-                            * (_OceanDynamicWaveParams.y * fade) * displacementFade;
+                            * (_OceanDynamicWaveParams.y * _DynamicWaveHeightStrength * fade) * displacementFade;
                 }
                 output.positionCS = TransformWorldToHClip(positionWS);
                 // Both projections use the current displaced surface to measure camera motion.

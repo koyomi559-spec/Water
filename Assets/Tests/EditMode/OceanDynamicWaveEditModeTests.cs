@@ -112,6 +112,10 @@ public sealed class OceanDynamicWaveEditModeTests
         Assert.That(Regex.Matches(motion, sampler).Count, Is.LessThanOrEqualTo(1));
         Assert.That(motion, Does.Not.Match(@"(?m)^\s*#pragma\s+(?:multi_compile|shader_feature)"));
         Assert.That(motion, Does.Match(sharedSample));
+        // C-08: OceanMotionVectors.shader must apply _DynamicWaveHeightStrength to match FFTOcean.shader ZTest LEqual.
+        Assert.That(motion, Does.Contain("_DynamicWaveHeightStrength"));
+        Assert.That(File.ReadAllText("Assets/Scripts/Ocean/OceanMotionVectorsRendererFeature.cs"),
+            Does.Contain("_DynamicWaveHeightStrength"));
 
         Assert.That(File.ReadAllText("Assets/Shader/OceanBuoyancyQuery.compute"), Does.Not.Contain("_OceanDynamicWaveTex"));
         Assert.That(File.ReadAllText("Assets/Scripts/Ocean/OceanBuoyancy.cs"), Does.Not.Contain("_OceanDynamicWaveTex"));
@@ -294,6 +298,41 @@ public sealed class OceanDynamicWaveEditModeTests
         Assert.That(AbsolutePeak(ReadField()).x, Is.GreaterThan(0.001f));
         Assert.That(simulator.WarmupDeterministicForProbe(null, 60, Dt), Is.True);
         AssertAllZero(ReadField());
+    }
+
+    [Test]
+    public void WarmupDeterministicForProbe_SweepsMovingInteractorIntoSymmetricKelvinVWake()
+    {
+        OceanDynamicWaveSimulator simulator = CreateGpuSimulator();
+        GameObject boat = CreateObject("BL-R07 Swept Probe Boat");
+        boat.transform.position = new Vector3(8f, -0.1f, 0f);
+        var interactor = boat.AddComponent<OceanWaveInteractor>();
+        using (var serialized = new SerializedObject(interactor))
+        {
+            serialized.FindProperty("useBuoyancyCoupling").boolValue = false;
+            serialized.FindProperty("useOverrideVelocity").boolValue = true;
+            serialized.FindProperty("overrideVelocity").vector3Value = new Vector3(6f, 0f, 0f);
+            serialized.FindProperty("radius").floatValue = 1.6f;
+            serialized.FindProperty("impulseStrength").floatValue = 1.2f;
+            serialized.FindProperty("foamStrength").floatValue = 1.0f;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        // Focus simulator at world origin; moving boat at (8, 0) swept along -X must lay down 19.47 deg Kelvin V-arms.
+        Assert.That(simulator.WarmupDeterministicForProbe(null, 30, Dt), Is.True);
+        Color[] field = ReadField();
+        AssertValidField(field, 1.2f);
+        float upperPeak = 0f, lowerPeak = 0f, wakeFoam = 0f;
+        for (float s = 4f; s <= 18f; s += 1f)
+        {
+            float armZ = s * 0.35355339f;
+            upperPeak = Mathf.Max(upperPeak, Mathf.Abs(SampleWorld(field, 8f - s, armZ).r));
+            lowerPeak = Mathf.Max(lowerPeak, Mathf.Abs(SampleWorld(field, 8f - s, -armZ).r));
+            wakeFoam = Mathf.Max(wakeFoam, SampleWorld(field, 8f - s, 0f).a);
+        }
+        Assert.That(upperPeak, Is.GreaterThan(0.02f), "Swept deterministic warmup must generate +Z Kelvin V-arm");
+        Assert.That(lowerPeak, Is.GreaterThan(0.02f), "Swept deterministic warmup must generate -Z Kelvin V-arm");
+        Assert.That(wakeFoam, Is.GreaterThan(0.05f), "Swept deterministic warmup must generate center wake foam plume");
     }
 
     [Test]

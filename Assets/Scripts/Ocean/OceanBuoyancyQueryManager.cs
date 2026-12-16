@@ -182,6 +182,8 @@ namespace Water.Ocean
 
             batch.Buffer ??= new ComputeBuffer(MaxProbes, OutputStride, ComputeBufferType.Structured);
             history.EnsureCapacity(count);
+            for (int i = 0; i < count; i++)
+                batch.QueryXZ[batch.Count + i] = new Vector2(inputs[i].worldXZRadiusMip.x, inputs[i].worldXZRadiusMip.y);
             Dispatch(shader, inputs, batch.Buffer, batch.Count, count);
             batch.Ranges[batch.RangeCount++] = new ReadbackRange(history, batch.Count, count, simulationTime);
             batch.Count += count;
@@ -340,7 +342,11 @@ namespace Water.Ocean
 
         internal sealed class QueryHistory
         {
+            private const double MinVelocityDt = 1e-3;
+            private const float MaxWaterVerticalSpeed = 12f;
+
             private BuoyancyProbeOutput[] latest = Array.Empty<BuoyancyProbeOutput>();
+            private Vector2[] latestXZ = Array.Empty<Vector2>();
             private float[] verticalVelocity = Array.Empty<float>();
             private double time;
             private long sequence;
@@ -361,6 +367,7 @@ namespace Water.Ocean
                 if (latest.Length >= count)
                     return;
                 Array.Resize(ref latest, count);
+                Array.Resize(ref latestXZ, count);
                 Array.Resize(ref verticalVelocity, count);
             }
 
@@ -372,7 +379,8 @@ namespace Water.Ocean
                 return sample;
             }
 
-            internal void Accept(NativeArray<BuoyancyProbeOutput> source, ReadbackRange range, long newSequence)
+            internal void Accept(NativeArray<BuoyancyProbeOutput> source, Vector2[] queryXZ,
+                ReadbackRange range, long newSequence)
             {
                 if (Version != range.Version || sequence >= newSequence)
                     return;
@@ -381,11 +389,25 @@ namespace Water.Ocean
                 for (int i = 0; i < range.Count; i++)
                 {
                     var result = source[range.Offset + i];
-                    float speed = i < Count && dt > 1e-6
-                        ? (float)((result.heightDispFoam.x - latest[i].heightDispFoam.x) / dt)
-                        : 0f;
+                    Vector2 posXZ = queryXZ != null ? queryXZ[range.Offset + i] : Vector2.zero;
+                    float speed = 0f;
+                    if (i < Count && dt >= MinVelocityDt)
+                    {
+                        float dh = result.heightDispFoam.x - latest[i].heightDispFoam.x;
+                        // 扣除移动探针横移带来的对流高度变化 dot(ΔXZ, ∇h)，避免物质导数捏造假垂向水速（C-40）。
+                        Vector2 deltaXZ = posXZ - latestXZ[i];
+                        Vector3 avgNormal = (Vector3)result.normalAndFpiShift + (Vector3)latest[i].normalAndFpiShift;
+                        if (avgNormal.y > 0.25f)
+                        {
+                            float invY = 1f / avgNormal.y;
+                            Vector2 slope = new Vector2(-avgNormal.x * invY, -avgNormal.z * invY);
+                            dh -= Vector2.Dot(deltaXZ, slope);
+                        }
+                        speed = Mathf.Clamp((float)(dh / dt), -MaxWaterVerticalSpeed, MaxWaterVerticalSpeed);
+                    }
                     verticalVelocity[i] = float.IsFinite(speed) ? speed : 0f;
                     latest[i] = result;
+                    latestXZ[i] = posXZ;
                 }
 
                 Count = range.Count;
@@ -413,6 +435,7 @@ namespace Water.Ocean
         private sealed class RingSlot
         {
             internal readonly ReadbackRange[] Ranges = new ReadbackRange[MaxProbes];
+            internal readonly Vector2[] QueryXZ = new Vector2[MaxProbes];
             internal readonly Action<AsyncGPUReadbackRequest> Complete;
             internal ComputeBuffer Buffer;
             internal AsyncGPUReadbackRequest Request;
@@ -428,7 +451,7 @@ namespace Water.Ocean
                 {
                     var data = request.GetData<BuoyancyProbeOutput>();
                     for (int i = 0; i < RangeCount; i++)
-                        Ranges[i].History.Accept(data, Ranges[i], Sequence);
+                        Ranges[i].History.Accept(data, QueryXZ, Ranges[i], Sequence);
                 }
 
                 Clear();

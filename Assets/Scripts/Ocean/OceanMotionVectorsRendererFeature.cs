@@ -57,6 +57,7 @@ namespace Water.Ocean
 
         private sealed class OceanMotionVectorPass : ScriptableRenderPass
         {
+            private static readonly int DynamicWaveHeightStrengthId = Shader.PropertyToID("_DynamicWaveHeightStrength");
             private readonly Material material;
 
             public OceanMotionVectorPass(Material material)
@@ -99,7 +100,15 @@ namespace Water.Ocean
 
                             MeshRenderer renderer = surface.CachedMeshRenderer;
                             if (renderer != null && renderer.enabled && (cullingMask & (1 << renderer.gameObject.layer)) != 0)
+                            {
+                                // 同步主水体材质的 _DynamicWaveHeightStrength，确保 ZTest LEqual 与前向 Pass 顶点高度一致（C-08）。
+                                Material surfaceMat = renderer.sharedMaterial;
+                                float dynHeightStrength = surfaceMat != null && surfaceMat.HasProperty(DynamicWaveHeightStrengthId)
+                                    ? surfaceMat.GetFloat(DynamicWaveHeightStrengthId)
+                                    : 1f;
+                                cmd.SetGlobalFloat(DynamicWaveHeightStrengthId, dynHeightStrength);
                                 cmd.DrawRenderer(renderer, material, 0, 0);
+                            }
                         }
 
                         cmd.SetRenderTarget(colorTarget, RenderBufferLoadAction.Load, RenderBufferStoreAction.Store,

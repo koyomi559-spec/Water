@@ -88,7 +88,7 @@ public sealed class OceanSpectralBuoyancyEditModeTests
     }
 
     [Test]
-    public void ThreeFpiStepsRecoverHeightAndTheDisplacedWorldNormal()
+    public void FourUnderRelaxedFpiStepsRecoverHeightNormalAndTrueResidual()
     {
         RequireD3D11();
         FFTOceanSurface surface = CreateSurface(AffineDisplacement);
@@ -99,18 +99,31 @@ public sealed class OceanSpectralBuoyancyEditModeTests
         Vector2 exactRest = new Vector2((query.x - 0.6f) / 1.4f, (query.y + 0.4f) / 1.3f);
         float reference = SeaLevel + AffineDisplacement(exactRest.x, exactRest.y).g;
         float direct = SeaLevel + AffineDisplacement(query.x, query.y).g;
-        Assert.That(Mathf.Abs(sample.heightDispFoam.x - reference), Is.LessThan(Mathf.Abs(direct - reference) * 0.07f));
-
-        Vector2 rest = query;
-        for (int i = 0; i < 3; i++)
-        {
-            Color displacement = AffineDisplacement(rest.x, rest.y);
-            rest = query - new Vector2(displacement.r, displacement.b);
-        }
-        Assert.That(sample.heightDispFoam.x, Is.EqualTo(SeaLevel + AffineDisplacement(rest.x, rest.y).g).Within(0.002f));
-        Assert.That(sample.normalAndFpiShift.w, Is.EqualTo((query - rest).magnitude).Within(0.002f));
+        Assert.That(Mathf.Abs(sample.heightDispFoam.x - reference), Is.LessThan(Mathf.Abs(direct - reference) * 0.02f));
+        Assert.That(sample.heightDispFoam.x, Is.EqualTo(reference).Within(0.005f));
+        // C-13: W channel now reports true FPI residual length(restXZ + dispXZ - queryXZ), near 0 on converged affine field.
+        Assert.That(sample.normalAndFpiShift.w, Is.LessThan(0.01f));
         Vector3 normal = new Vector3(-0.5f / 1.4f, 1f, 0.23f / 1.3f).normalized;
         Assert.That(Vector3.Distance((Vector3)sample.normalAndFpiShift, normal), Is.LessThan(0.002f));
+    }
+
+    [Test]
+    public void UnderRelaxedFpiStaysBoundedOnSteepBreakingWave()
+    {
+        RequireD3D11();
+        // Steep folding wave where dDx/dx = -1.25 (J = -0.25 < 0) would diverge under undamped Picard iteration.
+        FFTOceanSurface surface = CreateSurface((x, z) => new Color(
+            Mathf.Clamp(-1.25f * x, -6f, 6f),
+            Mathf.Sin(x * 0.4f) * 2.0f,
+            Mathf.Clamp(-1.15f * z, -6f, 6f),
+            0.5f));
+        using var manager = new OceanBuoyancyQueryManager(LoadShader());
+        var sample = Query(manager, surface, new Vector2(2f, -1.5f), 1d);
+
+        Assert.That(float.IsFinite(sample.heightDispFoam.x), Is.True);
+        Assert.That(float.IsFinite(sample.normalAndFpiShift.w), Is.True);
+        Assert.That(sample.normalAndFpiShift.w, Is.GreaterThanOrEqualTo(0f));
+        Assert.That(sample.normalAndFpiShift.w, Is.LessThanOrEqualTo(10f));
     }
 
     [Test]
@@ -216,25 +229,38 @@ public sealed class OceanSpectralBuoyancyEditModeTests
         Assert.That(history.Sample(0, 1d).heightDispFoam.x, Is.EqualTo(firstExpected).Within(0.002f));
         Assert.That(leading.Sample(0, 1d).heightDispFoam.x, Is.EqualTo(secondExpected).Within(0.002f));
 
+        // C-40: Moving horizontally across a static slope must subtract convective dot(deltaXZ, slope), yielding ~0 vertical water speed.
         Assert.That(manager.BeginAsyncBatch(2), Is.True);
         Assert.That(manager.AppendAsyncQuery(surface, 1.1d, secondInputs, history), Is.EqualTo(1));
         manager.SubmitAsyncBatch();
-        for (int i = 0; i < 120 && history.WaterVerticalVelocity(0) == 0f; i++)
+        for (int i = 0; i < 120 && Mathf.Abs(history.Sample(0, 1.1d).heightDispFoam.x - secondExpected) > 0.01f; i++)
             yield return null;
 
-        Assert.That(history.Sample(0, 1.1d).heightDispFoam.x, Is.EqualTo(secondExpected).Within(0.002f));
-        float expectedCapped = secondExpected + (secondExpected - firstExpected) * 0.5f;
-        Assert.That(history.Sample(0, 2d).heightDispFoam.x, Is.EqualTo(expectedCapped).Within(0.002f));
+        Assert.That(history.Sample(0, 1.1d).heightDispFoam.x, Is.EqualTo(secondExpected).Within(0.005f));
+        Assert.That(Mathf.Abs(history.WaterVerticalVelocity(0)), Is.LessThan(0.05f),
+            "Moving probe across static slope must not fabricate Eulerian vertical water velocity.");
+
+        // Stationary probe with genuine Eulerian surface rise (band weight increase) extrapolates with 0.05s cap.
+        surface.BandWeights = new Vector4(1.5f, 1f, 1f, 1f);
+        float risenExpected = Query(manager, surface, new Vector2(6f, 0f), 1.2d).heightDispFoam.x;
+        Assert.That(manager.BeginAsyncBatch(3), Is.True);
+        Assert.That(manager.AppendAsyncQuery(surface, 1.2d, secondInputs, history), Is.EqualTo(1));
+        manager.SubmitAsyncBatch();
+        for (int i = 0; i < 120 && Mathf.Abs(history.WaterVerticalVelocity(0)) < 0.5f; i++)
+            yield return null;
+
+        float expectedCapped = risenExpected + (risenExpected - secondExpected) * 0.5f;
+        Assert.That(history.Sample(0, 2d).heightDispFoam.x, Is.EqualTo(expectedCapped).Within(0.01f));
 
         for (int i = 0; i < OceanBuoyancyQueryManager.RingSlotCount; i++)
         {
-            Assert.That(manager.BeginAsyncBatch(3 + i), Is.True);
-            Assert.That(manager.AppendAsyncQuery(surface, 1.2d + i * 0.1d, firstInputs, history), Is.EqualTo(1));
+            Assert.That(manager.BeginAsyncBatch(4 + i), Is.True);
+            Assert.That(manager.AppendAsyncQuery(surface, 1.3d + i * 0.1d, firstInputs, history), Is.EqualTo(1));
             manager.SubmitAsyncBatch();
         }
-        Assert.That(manager.BeginAsyncBatch(6), Is.False);
-        manager.Dispose();
         Assert.That(manager.BeginAsyncBatch(7), Is.False);
+        manager.Dispose();
+        Assert.That(manager.BeginAsyncBatch(8), Is.False);
     }
 
     [Test]
@@ -326,6 +352,33 @@ public sealed class OceanSpectralBuoyancyEditModeTests
         Assert.That(fast, Is.EqualTo(new Vector3(-16f, 50f, 0f)));
         Assert.That(OceanBuoyancy.CalculateProbeForce(1f, 1f, Vector3.one * float.MaxValue, 50f, 2f, 3f),
             Is.EqualTo(Vector3.zero));
+
+        // C-12: maxDragRate prevents explicit Euler translational velocity reversal on fast bodies.
+        Vector3 clamped = OceanBuoyancy.CalculateProbeForce(1f, 1f, Vector3.right * 100f, 0f, 2f, 3f, maxDragRate: 50f);
+        Assert.That(clamped.x, Is.EqualTo(-5000f).Within(1e-3f));
+
+        string buoyancySource = File.ReadAllText("Assets/Scripts/Ocean/OceanBuoyancy.cs");
+        StringAssert.Contains("ForceMode.VelocityChange", buoyancySource);
+        StringAssert.DoesNotContain("body.mass * angularWaterDrag", buoyancySource);
+    }
+
+    [Test]
+    public void WakeCruiseController_UsesRealGpuFftProbesInDeterministicEvaluation()
+    {
+        RequireD3D11();
+        FFTOceanSurface surface = CreateSurface((_, _) => new Color(0f, 1.75f, 0f, 0f));
+        var boat = NewNode("BL-R07 GPU Cruiser").AddComponent<OceanWakeCruiseController>();
+        using (var serialized = new SerializedObject(boat))
+        {
+            serialized.FindProperty("oceanSurface").objectReferenceValue = surface;
+            serialized.FindProperty("draftOffset").floatValue = -0.15f;
+            serialized.FindProperty("followWaveHeight").boolValue = true;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        Assert.That(boat.EvaluateDeterministicPose(1d, useGpuSync: true), Is.True);
+        Assert.That(boat.IsUsingGpuBuoyancy, Is.True);
+        Assert.That(boat.transform.position.y, Is.EqualTo(SeaLevel + 1.75f - 0.15f).Within(0.005f));
     }
 
     private static ComputeShader LoadShader()

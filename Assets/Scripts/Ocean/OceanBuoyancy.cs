@@ -99,7 +99,12 @@ namespace Water.Ocean
             InvalidateQueries();
             IsUsingGpuBuoyancy = false;
             CurrentWorldVelocity = Vector3.zero;
-            if (ActiveBuoys.Count == 0)
+            TryReleaseSharedQueryManager();
+        }
+
+        internal static void TryReleaseSharedQueryManager()
+        {
+            if (ActiveBuoys.Count == 0 && OceanWakeCruiseController.ActiveCruisers.Count == 0)
             {
                 OceanBuoyancyQueryManager.ReleaseShared();
                 lastScheduledFrame = -1;
@@ -112,7 +117,7 @@ namespace Water.Ocean
             if (!Application.IsPlaying(this))
                 return;
 
-            ScheduleFrame();
+            ScheduleSharedFrame();
             if (simulationMode != BuoyancySimulationMode.AnchoredBuoy)
                 return;
 
@@ -130,7 +135,7 @@ namespace Water.Ocean
             }
         }
 
-        private static void ScheduleFrame()
+        internal static void ScheduleSharedFrame()
         {
             int frame = Time.frameCount;
             if (lastScheduledFrame == frame)
@@ -143,24 +148,37 @@ namespace Water.Ocean
 
             Span<BuoyancyProbeInput> inputs = stackalloc BuoyancyProbeInput[OceanBuoyancyQueryManager.MaxProbes];
             int used = 0;
-            int start = nextBuoy % ActiveBuoys.Count;
-            int visited = 0;
-            for (; visited < ActiveBuoys.Count && used < OceanBuoyancyQueryManager.MaxProbes; visited++)
+            if (ActiveBuoys.Count > 0)
             {
-                var buoy = ActiveBuoys[(start + visited) % ActiveBuoys.Count];
-                if (!Application.IsPlaying(buoy) || !buoy.TryGetGpuTime(out double time))
-                    continue;
+                int start = nextBuoy % ActiveBuoys.Count;
+                int visited = 0;
+                for (; visited < ActiveBuoys.Count && used < OceanBuoyancyQueryManager.MaxProbes; visited++)
+                {
+                    var buoy = ActiveBuoys[(start + visited) % ActiveBuoys.Count];
+                    if (!Application.IsPlaying(buoy) || !buoy.TryGetGpuTime(out double time))
+                        continue;
 
-                int count = buoy.ProbeCount;
-                // Keep each hull's probe layout intact when sharing the frame budget.
-                if (count > OceanBuoyancyQueryManager.MaxProbes - used)
-                    break;
-                buoy.FillInputs(inputs.Slice(0, count));
-                used += manager.AppendAsyncQuery(buoy.oceanSurface, time, inputs.Slice(0, count),
-                    buoy.history, buoy.buoyancyQueryShader);
+                    int count = buoy.ProbeCount;
+                    // Keep each hull's probe layout intact when sharing the frame budget.
+                    if (count > OceanBuoyancyQueryManager.MaxProbes - used)
+                        break;
+                    buoy.FillInputs(inputs.Slice(0, count));
+                    used += manager.AppendAsyncQuery(buoy.oceanSurface, time, inputs.Slice(0, count),
+                        buoy.history, buoy.buoyancyQueryShader);
+                }
+
+                nextBuoy = (start + visited) % ActiveBuoys.Count;
             }
 
-            nextBuoy = (start + visited) % ActiveBuoys.Count;
+            // 巡航船共用每帧单次异步 GPU FFT 浮力批处理（无额外读回，C-41）。
+            var cruisers = OceanWakeCruiseController.ActiveCruisers;
+            for (int i = 0; i < cruisers.Count && used < OceanBuoyancyQueryManager.MaxProbes; i++)
+            {
+                var cruiser = cruisers[i];
+                if (cruiser != null && Application.IsPlaying(cruiser))
+                    cruiser.TryAppendGpuQuery(manager, inputs, ref used);
+            }
+
             manager.SubmitAsyncBatch();
         }
 
@@ -415,8 +433,9 @@ namespace Water.Ocean
                     Vector3 relativeVelocity = body.GetPointVelocity(point);
                     if (!samples.IsEmpty)
                         relativeVelocity.y -= history.WaterVerticalVelocity(i);
+                    float maxDrag = massPerProbe / Mathf.Max(Time.fixedDeltaTime, 1e-4f);
                     force = CalculateProbeForce(depth, draft, relativeVelocity, fullBuoyancy,
-                        massPerProbe * linearWaterDrag, massPerProbe * quadraticWaterDrag);
+                        massPerProbe * linearWaterDrag, massPerProbe * quadraticWaterDrag, maxDrag);
                     body.AddForceAtPosition(force, point);
                 }
 
@@ -424,14 +443,24 @@ namespace Water.Ocean
             }
 
             if (applyForces && immersion > 0f)
-                body.AddTorque(-body.angularVelocity * (body.mass * angularWaterDrag * immersion / count));
+            {
+                // 无条件稳定指数角速度衰减（ForceMode.VelocityChange，与转动惯量张量解耦，防小刚体显式阻尼爆 NaN，C-12）。
+                float angularRate = Mathf.Max(0f, angularWaterDrag) * (immersion / count);
+                float angularDelta = Mathf.Exp(-angularRate * Time.fixedDeltaTime) - 1f;
+                body.AddTorque(body.angularVelocity * angularDelta, ForceMode.VelocityChange);
+            }
             Vector3 surfaceNormal = averageNormal.sqrMagnitude > 1e-6f ? averageNormal.normalized : Vector3.up;
             PublishWater(averageHeight / count, surfaceNormal, averageFoam / count, meanDepth / count,
                 body != null ? body.velocity : Vector3.zero, usingGpu: !samples.IsEmpty);
         }
 
         public static Vector3 CalculateProbeForce(float submersionDepth, float draft, Vector3 relativeVelocity,
-            float fullBuoyancy, float linearDrag, float quadraticDrag)
+            float fullBuoyancy, float linearDrag, float quadraticDrag) =>
+            CalculateProbeForce(submersionDepth, draft, relativeVelocity, fullBuoyancy,
+                linearDrag, quadraticDrag, float.PositiveInfinity);
+
+        public static Vector3 CalculateProbeForce(float submersionDepth, float draft, Vector3 relativeVelocity,
+            float fullBuoyancy, float linearDrag, float quadraticDrag, float maxDragRate)
         {
             if (submersionDepth <= 0f || !float.IsFinite(submersionDepth) || !float.IsFinite(draft))
                 return Vector3.zero;
@@ -439,6 +468,8 @@ namespace Water.Ocean
             float fraction = Mathf.Clamp01(submersionDepth / Mathf.Max(0.01f, draft));
             float speed = relativeVelocity.magnitude;
             float drag = Mathf.Max(0f, linearDrag) + Mathf.Max(0f, quadraticDrag) * speed;
+            if (float.IsFinite(maxDragRate) && maxDragRate >= 0f)
+                drag = Mathf.Min(drag, maxDragRate);
             Vector3 force = fraction * (Vector3.up * Mathf.Max(0f, fullBuoyancy) - relativeVelocity * drag);
             return float.IsFinite(force.x) && float.IsFinite(force.y) && float.IsFinite(force.z)
                 ? force

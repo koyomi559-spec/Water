@@ -98,6 +98,11 @@ namespace Water.Ocean
                 if (buoyancy.gameObject.scene == scene && buoyancy.isActiveAndEnabled)
                     buoyancy.EvaluateAtTimeWithGpuSync(targetTimeSeconds, snapImmediately: true);
             }
+            foreach (var cruiser in Object.FindObjectsOfType<OceanWakeCruiseController>())
+            {
+                if (cruiser.gameObject.scene == scene && cruiser.isActiveAndEnabled)
+                    cruiser.EvaluateDeterministicPose(targetTimeSeconds, useGpuSync: true);
+            }
             foreach (var beacon in Object.FindObjectsOfType<OceanBuoyBeaconController>())
             {
                 if (beacon.gameObject.scene == scene && beacon.isActiveAndEnabled)

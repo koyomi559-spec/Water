@@ -93,6 +93,29 @@ namespace Water.Ocean
             if (useOverrideVelocity)
                 velocity = overrideVelocity;
 
+            return BuildInteractorData(position, seaLevelY, velocity, depth, interactionRadius, out data);
+        }
+
+        internal bool TryBuildInteractorDataWithVelocity(float seaLevelY, Vector3 velocityOverride,
+            out OceanWaveInteractorData data)
+        {
+            data = default;
+            if (!isActiveAndEnabled)
+                return false;
+
+            Vector3 position = transform.position;
+            if (!IsFinite(position.x) || !IsFinite(position.y) || !IsFinite(position.z))
+                return false;
+
+            float interactionRadius = IsFinite(radius) ? Mathf.Max(0.25f, radius) : 0.25f;
+            float depth = seaLevelY - position.y;
+            return BuildInteractorData(position, seaLevelY, velocityOverride, depth, interactionRadius, out data);
+        }
+
+        private bool BuildInteractorData(Vector3 position, float seaLevelY, Vector3 velocity, float depth,
+            float interactionRadius, out OceanWaveInteractorData data)
+        {
+            data = default;
             if (!IsFinite(depth) || !IsFinite(velocity.x) || !IsFinite(velocity.y) || !IsFinite(velocity.z)
                 || !IsFinite(maxInteractionSpeed) || !IsFinite(impulseStrength)
                 || !IsFinite(foamStrength) || !IsFinite(verticalRippleScale))
