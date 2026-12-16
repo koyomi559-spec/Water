@@ -113,10 +113,14 @@ public sealed class OceanSharedGlobalsEditModeTests
         Assert.That(Shader.GetGlobalTexture(MainDisplacement), Is.SameAs(main.DisplacementAndFoam));
         Assert.That(Shader.GetGlobalVector(MainWaveParams), Is.EqualTo(new Vector4(
             1f / main.GeneratedLengthScale, 0.5f / main.DisplacementAndFoam.width, 0.5f, 1f)));
-        Vector4 shape = other.primaryWind.Shape(other.gravity);
-        float otherHeight = 0.75f * shape.x * Mathf.Sqrt(shape.y) * other.gravity / (shape.z * shape.z);
+        float mainVariance = main.EstimatedVariance;
+        float otherVariance = other.EstimatedVariance;
+        Assert.That(mainVariance, Is.GreaterThan(0f));
+        Assert.That(otherVariance, Is.GreaterThan(0f));
+        float combinedHeight = 2f * Mathf.Sqrt(mainVariance * 0.25f + otherVariance * 0.5625f);
+        float otherHeight = 2f * Mathf.Sqrt(otherVariance * 0.5625f);
         Assert.That(Shader.GetGlobalFloat(WaveHeightScale),
-            Is.EqualTo(Mathf.Sqrt(1f + otherHeight * otherHeight)).Within(1e-5f));
+            Is.EqualTo(Mathf.Max(0.35f, combinedHeight)).Within(1e-5f));
 
         SetBands(surface, null, other);
         surface.RefreshSurfaceNow();
@@ -125,6 +129,15 @@ public sealed class OceanSharedGlobalsEditModeTests
         Assert.That(Shader.GetGlobalTexture(MainDisplacement), Is.SameAs(Texture2D.blackTexture));
         Assert.That(Shader.GetGlobalVector(MainWaveParams), Is.EqualTo(Vector4.zero));
         Assert.That(Shader.GetGlobalFloat(WaveHeightScale), Is.EqualTo(Mathf.Max(0.35f, otherHeight)).Within(1e-5f));
+
+        // Scaling spectrum variance by 4x must scale wave height by sqrt(4) = 2x, not 4x (C-58).
+        other.primaryWind.scale = 16f;
+        other.Generate();
+        other.SimulateDeterministic(3.75d);
+        surface.RefreshSurfaceNow();
+        Assert.That(other.EstimatedVariance, Is.EqualTo(otherVariance * 4f).Within(otherVariance * 1e-4f));
+        Assert.That(Shader.GetGlobalFloat(WaveHeightScale),
+            Is.EqualTo(Mathf.Max(0.35f, otherHeight * 2f)).Within(1e-4f));
 
         other.enabled = false;
         surface.RefreshSurfaceNow();

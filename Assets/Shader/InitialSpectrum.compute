@@ -143,8 +143,10 @@ float DirectionSpectrum(float theta, float omega, float peakOmega, float4 spread
     s += 16.0f * tanh(min(ratio, 20.0f)) * swell * swell;
     float directional = NormalizationFactor(s) * pow(abs(cos(0.5f * (theta - direction))), 2.0f * s);
     float cosine = cos(theta - direction);
-    // 按 blend 在简单余弦平方分布与完整方向扩散之间插值
-    return lerp(2.0f * PI * cosine * cosine, directional, blend);
+    float positiveCos = max(0.0f, cosine);
+    // 按 blend 在归一化单向余弦平方分布 (2/π)cos²(θ-dir)（顺风半圆积分为 1）与完整方向扩散之间插值
+    float cosineSquared = (2.0f / PI) * positiveCos * positiveCos;
+    return lerp(cosineSquared, directional, blend);
 }
 
 // 综合能量密度：JONSWAP 频率谱 × 方向扩散 × 高频短波高斯衰减。
@@ -230,8 +232,10 @@ void CS_InitializeSpectrum(uint3 id : SV_DispatchThreadID)
     if (_SecondaryShape.x > 0.0f)
         density += SpectralDensity(omega, angle, kLength, _SecondaryShape, _SecondarySpreading);
 
-    // 由功率谱密度换算离散复振幅权重（保留教程的系数 2 约定以匹配后续合成公式）
-    float weight = sqrt(max(0.0f, 2.0f * band * density * abs(dOmegaDk) / kLength * deltaK * deltaK));
+    // 由单侧功率谱密度换算离散复振幅权重：
+    // 高斯复数实虚部方差各为 1（E|ξ|² = 2），叠加共轭对称对后 E|H|² = 4·weight²，
+    // 因此 weight = 0.5 * sqrt(S(k)·Δk²) 使空间海面方差严格满足 Parseval 定理 Var(η) = m0。
+    float weight = 0.5f * sqrt(max(0.0f, band * density * abs(dOmegaDk) / kLength)) * deltaK;
     uint seed = id.x + id.y * (uint)_Resolution + (uint)_Seed;
     _InitialSpectrum[id.xy] = float4(Gaussian(seed) * weight, 0.0f, 0.0f);
 }
@@ -282,9 +286,10 @@ void CS_UpdateAndPackSpectrum(uint3 id : SV_DispatchThreadID)
     float omega = _DispersionInput.Load(pixel);
     float sinPhase, cosPhase;
     sincos(omega * _SpectrumTime, sinPhase, cosPhase);
-    // Tessendorf 时间演化公式：H(k,t) = H0(k)·e^{iωt} + conj(H0(-k))·e^{-iωt}
-    float2 height = ComplexMultiply(packed.rg, float2(cosPhase, sinPhase))
-        + ComplexMultiply(packed.ba, float2(cosPhase, -sinPhase));
+    // Tessendorf 时间演化公式：H(k,t) = H0(k)·e^{-iωt} + conj(H0(-k))·e^{+iωt}
+    // 配合正向 IFFT 核 e^{+i·k·x}，使主涌浪沿 +k（主风向）传播，与毛细波及泡沫平流一致。
+    float2 height = ComplexMultiply(packed.rg, float2(cosPhase, -sinPhase))
+        + ComplexMultiply(packed.ba, float2(cosPhase, sinPhase));
 
     // 空间求导等价于频域乘以 i·k：
     //   高度坡度 ∂H/∂x = i·kx·H，∂H/∂z = i·kz·H

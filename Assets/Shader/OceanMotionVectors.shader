@@ -89,7 +89,8 @@ Shader "Hidden/Water/Ocean Motion Vectors"
                 float3 d3 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement3, sampler_OceanDisplacement0,
                     BandUV(rest.xz, 3), mip.w).rgb;
 
-                float2 fadeRange = float2(0.25, 0.95) * _ProjectionParams.z;
+                float gridRadius = _GridCenter.w > 1.0 ? _GridCenter.w : 1200.0;
+                float2 fadeRange = float2(0.18, 0.62) * gridRadius;
                 float vertexDist = length(input.positionOS.xz);
                 float displacementFade = 1.0 - smoothstep(fadeRange.x, fadeRange.y, vertexDist);
                 float3 offset = d0 * _BandWeight.x + d1 * _BandWeight.y + d2 * _BandWeight.z + d3 * _BandWeight.w;

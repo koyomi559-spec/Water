@@ -208,6 +208,9 @@ public class InitialSpectrumGenerator : MonoBehaviour
     /// <summary>只读访问：最近一次成功生成频谱所使用的世界空间周期长度（米）。</summary>
     public float GeneratedLengthScale => generatedLengthScale;
 
+    /// <summary>只读访问：按当前波段截断区间数值积分得到的理论海面方差 m0（m²）。</summary>
+    public float EstimatedVariance => estimatedVariance;
+
     public double SimulationTime => simulationTime;
     public bool HasSpectrum => hasSpectrum;
     public bool PauseAutomaticSimulation { get; set; }
@@ -237,6 +240,9 @@ public class InitialSpectrumGenerator : MonoBehaviour
 
     /// <summary>记录当前已生成频谱实际使用的 lengthScale（避免编辑期修改字段后未重建前产生不一致）。</summary>
     private float generatedLengthScale;
+
+    /// <summary>记录最近一次生成频谱对应的波段理论方差 m0（m²）。</summary>
+    private float estimatedVariance;
 
     /// <summary>
     /// 组件启用时缓存 MeshRenderer，并标记需要在下一帧重新生成初始频谱与纹理。
@@ -462,16 +468,27 @@ public class InitialSpectrumGenerator : MonoBehaviour
         shader.SetFloat(ShaderIds.Gravity, gravity);
         shader.SetFloat(ShaderIds.Depth, depth);
         shader.SetInt(ShaderIds.Seed, seed);
-        shader.SetVector(ShaderIds.PrimaryShape,
-            useWindSpectrum ? primaryWind.Shape(gravity) : new Vector4(scale, alpha, peakOmega, gamma));
-        shader.SetVector(ShaderIds.PrimarySpreading, useWindSpectrum
+        Vector4 primaryShape = useWindSpectrum
+            ? primaryWind.Shape(gravity)
+            : new Vector4(scale, alpha, peakOmega, gamma);
+        Vector4 primarySpreading = useWindSpectrum
             ? primaryWind.Spreading
-            : new Vector4(directionDegrees * Mathf.Deg2Rad, spreadBlend, swell, shortWavesFade));
-        shader.SetVector(ShaderIds.SecondaryShape, secondaryWind.Shape(gravity));
-        shader.SetVector(ShaderIds.SecondarySpreading, secondaryWind.Spreading);
-        shader.SetFloat(ShaderIds.BandBlend, Mathf.Clamp(bandBlend, 0f, 0.4f));
+            : new Vector4(directionDegrees * Mathf.Deg2Rad, spreadBlend, swell, shortWavesFade);
+        Vector4 secondaryShape = secondaryWind.Shape(gravity);
+        Vector4 secondarySpreading = secondaryWind.Spreading;
+        float clampedBandBlend = Mathf.Clamp(bandBlend, 0f, 0.4f);
+
+        shader.SetVector(ShaderIds.PrimaryShape, primaryShape);
+        shader.SetVector(ShaderIds.PrimarySpreading, primarySpreading);
+        shader.SetVector(ShaderIds.SecondaryShape, secondaryShape);
+        shader.SetVector(ShaderIds.SecondarySpreading, secondarySpreading);
+        shader.SetFloat(ShaderIds.BandBlend, clampedBandBlend);
         shader.SetFloat(ShaderIds.LowCutoff, lowCutoff);
         shader.SetFloat(ShaderIds.HighCutoff, highCutoff);
+
+        estimatedVariance = ComputeBandVariance(gravity, depth, GeneratedLengthScale, scratch.Size,
+            lowCutoff, highCutoff, clampedBandBlend, primaryShape, primarySpreading.w,
+            secondaryShape, secondarySpreading.w);
 
         // 直接借用共享池的 IfftIntermediate 作为临时初始频谱缓冲，省去常驻的 initialSpectrum 显存
         var initialBuffer = scratch[ScratchMap.IfftIntermediate];
@@ -680,10 +697,11 @@ public class InitialSpectrumGenerator : MonoBehaviour
     /// <summary>组件禁用或销毁时立即归还共享池引用并释放本波段全部 GPU 纹理。</summary>
     private void OnDisable() => ReleaseResources();
 
-    /// <summary>统一清理预览绑定、归还瞬态共享纹理并销毁本波段全部持久化 RenderTexture。</summary>
+    /// <summary>释放资源时同步清空理论方差缓存。</summary>
     private void ReleaseResources()
     {
         hasSpectrum = false;
+        estimatedVariance = 0f;
         if (oceanProperties != null)
             BindOceanMaps(Texture2D.blackTexture, Texture2D.blackTexture, ready: false);
 
@@ -694,6 +712,132 @@ public class InitialSpectrumGenerator : MonoBehaviour
         ReleaseTexture(ref slopeAndJacobian);
         ReleaseTexture(ref foamMask);
         ReleaseTexture(ref foamHistoryPrevious);
+    }
+
+    internal float EstimateCurrentBandVariance()
+    {
+        if (hasSpectrum && float.IsFinite(estimatedVariance) && estimatedVariance > 0f)
+            return estimatedVariance;
+
+        float g = Mathf.Clamp(gravity, 0.001f, 100f);
+        float h = Mathf.Clamp(depth, 0.01f, 100000f);
+        float patchLength = GeneratedLengthScale > 0f ? GeneratedLengthScale : Mathf.Clamp(lengthScale, 1f, 100000f);
+        int res = Mathf.Clamp(Mathf.ClosestPowerOfTwo(resolution), 8, 1024);
+        float low = Mathf.Max(0f, lowCutoff);
+        float high = Mathf.Max(low, highCutoff);
+        float blend = Mathf.Clamp(bandBlend, 0f, 0.4f);
+        Vector4 primaryShape = useWindSpectrum
+            ? primaryWind.Shape(g)
+            : new Vector4(Mathf.Clamp(scale, 0f, 10000f), Mathf.Clamp(alpha, 0.0001f, 0.1f),
+                Mathf.Clamp(peakOmega, 0.1f, 5f), Mathf.Clamp(gamma, 1f, 10f));
+        float primaryFade = useWindSpectrum
+            ? Mathf.Clamp(primaryWind.shortWavesFade, 0f, 100f)
+            : Mathf.Clamp(shortWavesFade, 0f, 100f);
+        Vector4 secondaryShape = secondaryWind.Shape(g);
+        float secondaryFade = Mathf.Clamp(secondaryWind.shortWavesFade, 0f, 100f);
+        return ComputeBandVariance(g, h, patchLength, res, low, high, blend,
+            primaryShape, primaryFade, secondaryShape, secondaryFade);
+    }
+
+    internal static float ComputeBandVariance(float gravity, float depth, float lengthScale, int resolution,
+        float lowCutoff, float highCutoff, float bandBlend,
+        Vector4 primaryShape, float primaryShortFade, Vector4 secondaryShape, float secondaryShortFade)
+    {
+        if (lengthScale <= 0f || resolution < 8)
+            return 0f;
+
+        float deltaK = 2f * Mathf.PI / lengthScale;
+        float lowStart = lowCutoff * (1f - bandBlend);
+        float highEnd = highCutoff * (1f + bandBlend);
+        float kMin = Mathf.Max(lowStart, 0.5f * deltaK);
+        float kMax = Mathf.Min(highEnd, 0.5f * resolution * deltaK);
+        if (kMax <= kMin || !float.IsFinite(kMin) || !float.IsFinite(kMax))
+            return 0f;
+
+        const int sampleCount = 32;
+        double logMin = Math.Log(kMin);
+        double logMax = Math.Log(kMax);
+        double dLogK = (logMax - logMin) / sampleCount;
+        double variance = 0d;
+
+        for (int i = 0; i < sampleCount; i++)
+        {
+            float k = (float)Math.Exp(logMin + (i + 0.5d) * dLogK);
+            float dk = (float)(k * dLogK);
+            float kh = k * depth;
+            float decay = Mathf.Exp(-2f * kh);
+            float denom = 1f + decay;
+            float tanhKh = (1f - decay) / denom;
+            float sech2 = 4f * decay / (denom * denom);
+            float omega = Mathf.Sqrt(gravity * k * tanhKh);
+            if (omega <= 1e-6f)
+                continue;
+
+            float dOmegaDk = gravity * (tanhKh + kh * sech2) / (2f * omega);
+            float bandMask = 1f;
+            if (bandBlend > 0f && lowCutoff > 0f)
+                bandMask *= SmoothStep(lowStart, lowCutoff * (1f + bandBlend), k);
+            if (bandBlend > 0f && highCutoff > 0f)
+                bandMask *= 1f - SmoothStep(highCutoff * (1f - bandBlend), highEnd, k);
+            if (bandMask <= 0f)
+                continue;
+
+            float tma = EvaluateTMACorrection(omega, depth, gravity);
+            float density = EvaluateJonswap1D(omega, primaryShape, gravity, tma) * EvaluateShortWaveFade(k, primaryShortFade);
+            if (secondaryShape.x > 0f)
+                density += EvaluateJonswap1D(omega, secondaryShape, gravity, tma) * EvaluateShortWaveFade(k, secondaryShortFade);
+
+            variance += bandMask * density * Math.Abs(dOmegaDk) * dk;
+        }
+
+        return float.IsFinite((float)variance) ? Mathf.Max(0f, (float)variance) : 0f;
+    }
+
+    private static float EvaluateTMACorrection(float omega, float depth, float gravity)
+    {
+        float omegaH = omega * Mathf.Sqrt(depth / gravity);
+        if (omegaH <= 1f)
+            return 0.5f * omegaH * omegaH;
+        if (omegaH < 2f)
+        {
+            float d = 2f - omegaH;
+            return 1f - 0.5f * d * d;
+        }
+
+        return 1f;
+    }
+
+    private static float EvaluateJonswap1D(float omega, Vector4 shape, float gravity, float tma)
+    {
+        if (shape.x <= 0f)
+            return 0f;
+
+        float peakOmega = shape.z;
+        float sigma = omega <= peakOmega ? 0.07f : 0.09f;
+        float peakDistance = (omega / peakOmega - 1f) / sigma;
+        float r = Mathf.Exp(-0.5f * peakDistance * peakDistance);
+        float invOmega = 1f / omega;
+        float invOmega2 = invOmega * invOmega;
+        float ratio = peakOmega * invOmega;
+        float ratio2 = ratio * ratio;
+        return shape.x * tma * shape.y * gravity * gravity
+            * (invOmega2 * invOmega2 * invOmega)
+            * Mathf.Exp(-1.25f * ratio2 * ratio2)
+            * Mathf.Pow(Mathf.Abs(shape.w), r);
+    }
+
+    private static float EvaluateShortWaveFade(float k, float shortWavesFade)
+    {
+        float scaled = shortWavesFade * k;
+        return Mathf.Exp(-scaled * scaled / 10000f);
+    }
+
+    private static float SmoothStep(float edge0, float edge1, float x)
+    {
+        if (edge1 <= edge0)
+            return x < edge0 ? 0f : 1f;
+        float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
+        return t * t * (3f - 2f * t);
     }
 
     /// <summary>

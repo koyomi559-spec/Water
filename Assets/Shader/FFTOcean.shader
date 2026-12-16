@@ -286,7 +286,9 @@ Shader "Water/FFT Ocean"
             static const float kFresnelRoughnessScale = 22.7;    // Bruneton et al. (EG 2010) Eq.26：粗糙度对菲涅尔掠射幅度的拟合抑制系数
 
             // [2] 工程护栏与数值稳定常量（防 HDR 爆闪、远景网格抖动与掠射断层，仅在出现瑕疵时微调）
-            static const float2 kDisplacementFadeRange = float2(0.25, 0.95); // 位移衰减起止比例（相对相机远裁剪面），保持远海平线平整
+            // 位移衰减起止比例（相对海面网格外圈半径 _GridCenter.w，与相机远裁面 _ProjectionParams.z 解耦），保持多相机一致与远海平线笔直
+            static const float2 kDisplacementFadeRange = float2(0.18, 0.62);
+            static const float kFallbackGridRadius = 1200.0;
             static const float kSunGrazingFade = 0.08;           // 太阳接近掠射地平线（N·L -> 0）时的高光平滑淡出范围
 
             // [3] 美术经验 / 风格化手调常量（Look-dev 参数，可按项目波高、光照色温与场景风格自由调整）
@@ -387,8 +389,9 @@ Shader "Water/FFT Ocean"
                 float3 d3 = SAMPLE_TEXTURE2D_LOD(_OceanDisplacement3, sampler_OceanDisplacement0,
                     BandUV(rest.xz, 3), mip.w).rgb;
 
-                // 远离相机靠近远裁剪面时平滑衰减几何位移，使海平线保持平整自然
-                float2 fadeRange = kDisplacementFadeRange * _ProjectionParams.z;
+                // 远离相机靠近海面网格外圈时平滑衰减几何位移（绑定网格半径而非相机远裁面），使远海平线笔直自然
+                float gridRadius = _GridCenter.w > 1.0 ? _GridCenter.w : kFallbackGridRadius;
+                float2 fadeRange = kDisplacementFadeRange * gridRadius;
                 float vertexDist = length(input.positionOS.xz);
                 float displacementFade = 1.0 - smoothstep(fadeRange.x, fadeRange.y, vertexDist);
                 float3 offset = d0 * _BandWeight.x + d1 * _BandWeight.y + d2 * _BandWeight.z + d3 * _BandWeight.w;
@@ -1659,7 +1662,8 @@ Shader "Water/FFT Ocean"
                 }
 
                 float detailFade = exp(-distanceWS / max(1.0, _DetailDistance));
-                float2 fadeRange = kDisplacementFadeRange * _ProjectionParams.z;
+                float gridRadius = _GridCenter.w > 1.0 ? _GridCenter.w : kFallbackGridRadius;
+                float2 fadeRange = kDisplacementFadeRange * gridRadius;
                 float displacementFade = 1.0 - smoothstep(fadeRange.x, fadeRange.y,
                     length(input.restPosition - _GridCenter.xz));
                 float foamFade = exp(-distanceWS / max(1.0, _FoamDistance));

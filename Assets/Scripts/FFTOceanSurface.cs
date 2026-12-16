@@ -126,6 +126,9 @@ public sealed class FFTOceanSurface : MonoBehaviour
     /// <summary>记录当前已生成网格对应的 radius，避免修改无关参数（如权重）时误重建网格。</summary>
     private float builtRadius;
 
+    /// <summary>网格中心 XZ 吸附步长（基于内环半径，防止相机微抖动引发远环顶点游泳）。</summary>
+    private float builtInnerSnapStep;
+
     /// <summary>标记材质属性块是否已至少完整提交过一次。</summary>
     private bool propertiesApplied;
 
@@ -221,6 +224,9 @@ public sealed class FFTOceanSurface : MonoBehaviour
         builtRings = ringCount;
         builtSectors = sectorCount;
         builtRadius = outerRadius;
+        float radialScale = outerRadius / (Mathf.Exp(GridFalloff) - 1f);
+        float firstRingRadius = radialScale * (Mathf.Exp(GridFalloff / ringCount) - 1f);
+        builtInnerSnapStep = Mathf.Max(0.25f, firstRingRadius);
         propertiesApplied = false;
     }
 
@@ -229,12 +235,16 @@ public sealed class FFTOceanSurface : MonoBehaviour
     /// </summary>
     private void UpdateOceanProperties(Camera camera)
     {
-        Vector3 center = camera != null ? camera.transform.position : transform.position;
-        // 仅跟随相机水平位置 XZ，海面基准高度始终锁定在当前 Transform.y
-        center.y = transform.position.y;
-        bool centerChanged = BindVector(GridCenterId, center, ref appliedCenter);
+        Vector3 rawCenter = camera != null ? camera.transform.position : transform.position;
+        float snap = builtInnerSnapStep > 0f ? builtInnerSnapStep : 0.25f;
+        float snappedX = Mathf.Round(rawCenter.x / snap) * snap;
+        float snappedZ = Mathf.Round(rawCenter.z / snap) * snap;
+        float surfaceY = transform.position.y;
+        // 仅跟随相机水平位置 XZ（按内环步距整数倍吸附以抑制远环游泳），Y 锁定海平面高度，W 携带网格外圈半径供位移淡出解耦相机远裁面
+        Vector4 centerAndRadius = new Vector4(snappedX, surfaceY, snappedZ, builtRadius);
+        bool centerChanged = BindVector(GridCenterId, centerAndRadius, ref appliedCenter);
         if (centerChanged)
-            meshRenderer.bounds = new Bounds(center, oceanMesh.bounds.size);
+            meshRenderer.bounds = new Bounds(new Vector3(snappedX, surfaceY, snappedZ), oceanMesh.bounds.size);
 
         // 仅当网格中心或任意波段绑定发生变更时，才向 MeshRenderer 提交属性块
         if (UpdateBandBindings() || centerChanged)
@@ -252,7 +262,7 @@ public sealed class FFTOceanSurface : MonoBehaviour
         Vector4 tiling = Vector4.zero, texelOffset = Vector4.zero, weights = Vector4.zero;
         InitialSpectrumGenerator firstReadyBand = null;
         InitialSpectrumGenerator causticsBand = null;
-        float waveHeightSquared = 0f;
+        float waveVariance = 0f;
         for (int i = 0; i < BandCount; i++)
         {
             InitialSpectrumGenerator band = bands != null && i < bands.Length ? bands[i] : null;
@@ -276,7 +286,7 @@ public sealed class FFTOceanSurface : MonoBehaviour
             firstReadyBand ??= band;
             causticsBand = band;
             if (weights[i] > 0f)
-                waveHeightSquared += EvaluateWaveHeightSquared(band, weights[i]);
+                waveVariance += EvaluateWaveVariance(band, weights[i]);
         }
 
         InitialSpectrumGenerator mainBand = bands != null && bands.Length > 0 ? bands[0] : null;
@@ -286,7 +296,8 @@ public sealed class FFTOceanSurface : MonoBehaviour
         Shader.SetGlobalVector(MainWaveParamsId, tiling.x > 0f
             ? new Vector4(tiling.x, texelOffset.x, weights.x, 1f)
             : Vector4.zero);
-        float waveHeight = float.IsFinite(waveHeightSquared) ? Mathf.Sqrt(waveHeightSquared) : 0f;
+        // 有义波幅 a_s = Hs / 2 = 2 * sqrt(m0)，直接用于波谷 AO 与浪尖薄度归一化
+        float waveHeight = float.IsFinite(waveVariance) && waveVariance > 0f ? 2f * Mathf.Sqrt(waveVariance) : 0f;
         Shader.SetGlobalFloat(WaveHeightScaleId, Mathf.Max(MinimumWaveHeightScale, waveHeight));
         UpdateCaustics(causticsBand);
         sharedGlobalsOwner = this;
@@ -407,24 +418,11 @@ public sealed class FFTOceanSurface : MonoBehaviour
         return new Vector4(Mathf.Cos(radians), Mathf.Sin(radians), speed, 0f);
     }
 
-    private static float EvaluateWaveHeightSquared(InitialSpectrumGenerator band, float weight)
+    private static float EvaluateWaveVariance(InitialSpectrumGenerator band, float weight)
     {
-        float gravity = Mathf.Clamp(band.gravity, 0.001f, 100f);
-        Vector4 primaryShape = band.useWindSpectrum
-            ? band.primaryWind.Shape(gravity)
-            : new Vector4(band.scale, band.alpha, band.peakOmega, band.gamma);
-        float primaryHeight = EstimateSpectrumHeight(primaryShape, gravity) * weight;
-        float secondaryHeight = band.secondaryWind.scale > 0f
-            ? EstimateSpectrumHeight(band.secondaryWind.Shape(gravity), gravity) * weight
-            : 0f;
-
-        // 独立方向谱与波段按方差叠加，最终再转回高度量纲。
-        return primaryHeight * primaryHeight + secondaryHeight * secondaryHeight;
-    }
-
-    private static float EstimateSpectrumHeight(Vector4 shape, float gravity)
-    {
-        return shape.x * Mathf.Sqrt(shape.y) * gravity / (shape.z * shape.z);
+        // 各波段按自身截断区间 [lowCutoff, highCutoff] 数值积分 m0，避免四波段重复叠加全谱高度；
+        // 独立波段方差按 w²·m0 叠加，最终以有义波幅 2·sqrt(Σw²·m0) 反映真实波高量级。
+        return band.EstimateCurrentBandVariance() * (weight * weight);
     }
 
     /// <summary>
