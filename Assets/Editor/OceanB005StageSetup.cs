@@ -12,7 +12,7 @@ namespace Water.Editor
 {
     public static class OceanB005StageSetup
     {
-        private const string MenuPath = "Tools/Water/Setup Buoy & Atmosphere VFX (B005)";
+        private const string MenuPath = "Tools/Water/Legacy/Setup Buoy & Atmosphere VFX (B005)";
         private const string ScenePath = "Assets/Scenes/FFTOcean.unity";
         private const string MeshFolder = "Assets/Models/OceanBuoy";
         private const string MaterialFolder = "Assets/Materials/Coastal";
@@ -25,6 +25,13 @@ namespace Water.Editor
         private static void Setup()
         {
             if (!CanSetup())
+                return;
+
+            if (!EditorUtility.DisplayDialog(
+                    "Overwrite Buoy Prefab & VFX (Legacy B005)?",
+                    "This legacy B005 setup tool overwrites OceanBuoy_Proxy.prefab, buoy materials, and OceanAtmosphereVFX in FFTOcean.unity.\n\nProceed?",
+                    "Overwrite",
+                    "Cancel"))
                 return;
 
             Scene scene = SceneManager.GetActiveScene();
@@ -117,7 +124,10 @@ namespace Water.Editor
                 {
                     serializedBuoyancy.FindProperty("waterLevelOffset").floatValue = -0.88f;
                     serializedBuoyancy.FindProperty("heaveStrength").floatValue = 0.45f;
-                    serializedBuoyancy.ApplyModifiedPropertiesWithoutUndo();
+                    var queryShaderProp = serializedBuoyancy.FindProperty("buoyancyQueryShader");
+                    if (queryShaderProp != null)
+                        queryShaderProp.objectReferenceValue = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/Shader/OceanBuoyancyQuery.compute");
+                    serializedBuoyancy.ApplyModifiedProperties();
                 }
                 var beacon = Undo.AddComponent<OceanBuoyBeaconController>(buoy.gameObject);
                 Bind(beacon, ("beaconRenderer", beaconRenderer), ("beaconLight", beaconLight));
@@ -159,10 +169,8 @@ namespace Water.Editor
                 Undo.FlushUndoRecordObjects();
                 Undo.CollapseUndoOperations(undoGroup);
                 EditorSceneManager.MarkSceneDirty(scene);
-                if (!EditorSceneManager.SaveScene(scene))
-                    throw new InvalidOperationException($"Could not save {scene.path}.");
 
-                Debug.Log("B005 buoy and atmosphere VFX configured.", buoy);
+                Debug.Log("Legacy B005 buoy and atmosphere VFX configured. Review changes and save manually.", buoy);
             }
             catch
             {

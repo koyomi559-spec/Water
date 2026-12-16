@@ -65,7 +65,11 @@ public sealed class OceanSeaMistEditModeTests
     public void RestoreGlobals()
     {
         for (int i = created.Count - 1; i >= 0; --i)
+        {
+            if (created[i] is IDisposable disposable)
+                disposable.Dispose();
             Object.DestroyImmediate(created[i]);
+        }
         created.Clear();
         for (int i = 0; i < FloatGlobals.Length; ++i)
             Shader.SetGlobalFloat(FloatGlobals[i], savedFloats[i]);

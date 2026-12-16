@@ -12,7 +12,7 @@ namespace Water.Editor
 {
     public static class OceanCoastalStageSetup
     {
-        private const string MenuPath = "Tools/Water/Setup Coastal Stage (B004)";
+        private const string MenuPath = "Tools/Water/Legacy/Setup Coastal Stage (B004)";
         private const string RootName = "CoastalStage";
         private const string MeshFolder = "Assets/Models/CoastalStage";
         private const string MaterialFolder = "Assets/Materials/Coastal";
@@ -24,6 +24,13 @@ namespace Water.Editor
         private static void Setup()
         {
             if (!CanSetup())
+                return;
+
+            if (!EditorUtility.DisplayDialog(
+                    "Overwrite Coastal Stage (Legacy B004)?",
+                    "This legacy B004 setup tool overwrites CoastalStage meshes, materials, and scene objects with proxy geometry.\n\nProceed?",
+                    "Overwrite",
+                    "Cancel"))
                 return;
 
             Scene scene = SceneManager.GetActiveScene();
@@ -93,16 +100,13 @@ namespace Water.Editor
                 using (var serializedZone = new SerializedObject(zone))
                 {
                     serializedZone.FindProperty("minWaveScale").floatValue = 0.10f;
-                    serializedZone.ApplyModifiedPropertiesWithoutUndo();
+                    serializedZone.ApplyModifiedProperties();
                 }
                 zone.ApplyGlobals();
 
                 EditorSceneManager.MarkSceneDirty(scene);
-                if (!EditorSceneManager.SaveScene(scene))
-                    throw new InvalidOperationException($"Could not save Coastal Stage in {scene.path}.");
-
                 Undo.CollapseUndoOperations(undoGroup);
-                Debug.Log($"Coastal Stage configured in {scene.name}.", root);
+                Debug.Log($"Legacy Coastal Stage configured in {scene.name}. Review changes and save manually.", root);
             }
             catch
             {
