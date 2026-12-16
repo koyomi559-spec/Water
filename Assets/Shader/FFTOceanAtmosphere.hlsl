@@ -320,8 +320,12 @@ half3 InvertOceanAerialFog(half3 foggedColor, half totalTransmittance, half3 tot
 half3 SampleAtmosphereSkyWithSun(float3 ray, OceanAtmosphere atmosphere, float3 sunDirection,
                                  half3 sunColor, half glowStrength)
 {
-    half3 result = SampleLegacyAtmosphereSkyWithSun(ray, atmosphere, sunDirection, sunColor, glowStrength);
     half physWeight = GetOceanPhysicalAtmosphereWeight();
+    UNITY_BRANCH
+    if (physWeight >= 0.9999h)
+        return SampleOceanSkyViewLut(ray, ResolveOceanPhysicalSunDirection(sunDirection));
+
+    half3 result = SampleLegacyAtmosphereSkyWithSun(ray, atmosphere, sunDirection, sunColor, glowStrength);
     UNITY_BRANCH
     if (physWeight > 0.0001h)
         result = lerp(result, SampleOceanSkyViewLut(ray, ResolveOceanPhysicalSunDirection(sunDirection)),
@@ -333,7 +337,9 @@ half3 SampleAtmosphereSkyWithSun(float3 ray, OceanAtmosphere atmosphere, float3 
 void EvaluateOceanLegacyFogWithSunTerms(float distanceWS, float3 rayToSurface, OceanAtmosphere atmosphere,
     float3 sunDirection, half3 sunColor, half glowStrength, out half3 fogTarget, out float fog)
 {
-    float3 horizonRay = normalize(float3(rayToSurface.x, max(0.0, rayToSurface.y), rayToSurface.z));
+    float3 horizonRaw = float3(rayToSurface.x, max(0.0, rayToSurface.y), rayToSurface.z);
+    float horizonLenSq = dot(horizonRaw, horizonRaw);
+    float3 horizonRay = horizonLenSq > 1e-8 ? horizonRaw * rsqrt(horizonLenSq) : float3(1.0, 0.0, 0.0);
     fogTarget = atmosphere.fogColor
         + EvaluateSunAtmosphereScatter(horizonRay, atmosphere, sunDirection, sunColor, glowStrength);
     float fogDistance = max(distanceWS / max(1.0, atmosphere.fogDistance), 1e-6);

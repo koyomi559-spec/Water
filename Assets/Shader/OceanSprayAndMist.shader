@@ -129,7 +129,7 @@ Shader "Water/Ocean Spray & Mist"
                 half forwardScatter = (half)(pow(saturate(dot(viewDirWS, -sun.direction)),
                     _ForwardScatterPower) * _ForwardScatterStrength);
                 half3 directLight = sun.color * cloudVis * (_DirectDiffuse + forwardScatter);
-                half3 ambientLight = SampleSH(half3(0.0, 1.0, 0.0)) * (atmosphere.ambientScale * _AmbientStrength);
+                half3 ambientLight = max(0.0h, SampleSH(half3(0.0, 1.0, 0.0))) * (atmosphere.ambientScale * _AmbientStrength);
                 half3 litColor = _BaseColor.rgb * input.color.rgb * (directLight + ambientLight);
                 // The shared fog target is an authored sky color and needs an illumination guard for particles.
                 if (any(directLight + ambientLight > 0.0h))

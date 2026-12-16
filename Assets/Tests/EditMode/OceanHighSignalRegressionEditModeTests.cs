@@ -343,13 +343,19 @@ namespace Water.Tests.EditMode
                     $"OceanBuoyancy '{buoy.name}' missing buoyancyQueryShader (Standalone C-45 risk).");
             }
 
-            // 3. URP Renderer asset: zero null/missing features and valid shader bindings on active features
+            // 3. URP Renderer asset: zero null/missing features, zero orphan sub-assets (C-66),
+            // zero disabled OceanSpray strong references (C-67), and valid shader bindings on active features
             var rendererData = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(RendererAssetPath);
             Assert.That(rendererData, Is.Not.Null, RendererAssetPath);
             Assert.That(rendererData.rendererFeatures, Is.Not.Empty);
+            Object[] allRendererSubAssets = AssetDatabase.LoadAllAssetsAtPath(RendererAssetPath);
+            Assert.That(allRendererSubAssets.Length, Is.EqualTo(1 + rendererData.rendererFeatures.Count),
+                $"URP-HighFidelity-Renderer.asset contains orphan sub-assets (C-66): total={allRendererSubAssets.Length}, features={rendererData.rendererFeatures.Count}.");
             foreach (ScriptableRendererFeature feature in rendererData.rendererFeatures)
             {
                 Assert.That(feature, Is.Not.Null, "URP-HighFidelity-Renderer.asset contains a null/missing ScriptableRendererFeature.");
+                Assert.That(feature is OceanSprayRendererFeature && !feature.isActive, Is.False,
+                    "Disabled OceanSprayRendererFeature should not remain referenced in URP-HighFidelity-Renderer.asset (C-67).");
                 if (!feature.isActive)
                     continue;
 

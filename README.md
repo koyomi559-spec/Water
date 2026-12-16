@@ -54,7 +54,7 @@ Following full visual completion (`E01–E16`), the pipeline underwent three str
 ### 1. Spectral Wave Geometry & Physical Coupling
 - **4-Cascade JONSWAP + TMA Spectral Ocean (`E01`)**: 6-kernel Stockham 2D IFFT compute pipeline (`4 × 256² RGBA16F` with 9 mip levels) driving a camera-following `192 × 256` radial grid, coupled with an orthogonal depth bake + GPU Jump Flooding Algorithm (JFA) shoreline SDF (`_OceanCoastalFieldTex`) for coastal spilling breakers and swash.
 - **Elfouhaily Capillary Micro-Normals & Rain Ripples (`E03`, `E04`)**: One-time startup compute bake of a `128 × 128 × 32 RGBAHalf Texture2DArray` capillary normal & LEAN variance bank (zero per-frame compute), plus shared analytical `FFTOceanRain.hlsl` ripples reused by coastal rocks.
-- **Non-Blocking GPU Spectral Buoyancy (`E15`)**: Unified `OceanBuoyancyQuery.compute` (`≤ 256` probes) with 3-step Fixed-Point Iteration (FPI) inverse displacement lookup and 3-slot ring-buffered `AsyncGPUReadback`.
+- **Non-Blocking GPU Spectral Buoyancy (`E15`)**: Unified `OceanBuoyancyQuery.compute` (`≤ 256` probes) with 4-step under-relaxed Fixed-Point Iteration (FPI) inverse displacement lookup and 3-slot ring-buffered `AsyncGPUReadback`.
 - **Dynamic Boat Wakes & Water Interaction (`E16`)**: `512 × 512` texel-snapped windowed Shallow Water Equations (SWE) solver paired with a deterministic world-space `19.47°` Kelvin wake trail buffer.
 
 ### 2. Microfacet BRDF, Shallow Optics & Multi-Layer Foam
@@ -80,7 +80,7 @@ Following full visual completion (`E01–E16`), the pipeline underwent three str
 beginCameraRendering
   ├─ InitialSpectrum.compute (4-cascade JONSWAP+TMA, Stockham IFFT, LEAN & advected foam, Band 3 caustics splat)
   ├─ OceanDynamicWave.compute (512² SWE + Kelvin wake trails)
-  └─ OceanBuoyancyQuery.compute (3-step FPI + AsyncGPUReadback)
+  └─ OceanBuoyancyQuery.compute (4-step under-relaxed FPI + AsyncGPUReadback)
 BeforeRenderingOpaques (-4 .. -1)
   ├─ [246] OceanAtmosphereRendererFeature (Transmittance / MultiScatter / Sky-View / Octahedral EnvMap)
   ├─ [247] OceanVolumetricCloudsRendererFeature (512² CloudShadowMap + Clouds→EnvMap composite)
@@ -89,7 +89,7 @@ BeforeRenderingOpaques (-4 .. -1)
 RenderOpaques → RenderSkybox
   └─ Coastal rocks, lighthouse, buoy, rowboat (E12 wetness) + FFTOceanSky.shader
 AfterRenderingSkybox (+2)
-  └─ [402] OceanVolumetricCloudsRendererFeature (Compacted 4×4 raymarch + temporal reprojection + cirrus)
+  └─ [402] OceanVolumetricCloudsRendererFeature (Compacted 4×4 two-speed raymarch + temporal reprojection + cirrus + SeaMist composite)
 BeforeRenderingTransparents (-1)
   └─ [449] OceanSSRRendererFeature (Conservative Reversed-Z Hi-Z Depth + 5-mip HDR Color Pyramid)
 Transparent - 50 (Queue 2950, ZWrite On)
