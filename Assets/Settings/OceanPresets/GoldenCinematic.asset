@@ -36,29 +36,29 @@ MonoBehaviour:
   bands:
   - lengthScale: 256
     waveSharpness: {x: 1.12, y: 1.12}
-    foamBias: 0.56
+    foamBias: 0.7
     foamPower: 2
-    foamAdd: 0.14
+    foamAdd: 0.24
     foamDecayRate: 0.06
   - lengthScale: 91
     waveSharpness: {x: 1.05, y: 1.05}
-    foamBias: 0.58
+    foamBias: 0.72
     foamPower: 2
-    foamAdd: 0.1
+    foamAdd: 0.18
     foamDecayRate: 0.06
   - lengthScale: 23
     waveSharpness: {x: 0.8, y: 0.8}
-    foamBias: 0.6
+    foamBias: 0.7
     foamPower: 2
-    foamAdd: 0.05
+    foamAdd: 0.09
     foamDecayRate: 0.06
   - lengthScale: 5.3
     waveSharpness: {x: 0.63, y: 0.63}
-    foamBias: 0.6
+    foamBias: 0.68
     foamPower: 2
-    foamAdd: 0.03
+    foamAdd: 0.05
     foamDecayRate: 0.06
-  foamOpacity: 0.48
+  foamOpacity: 0.64
   normalStrength: 1.28
   rainRippleStrength: 0
   fogDistance: 420

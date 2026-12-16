@@ -85,7 +85,10 @@ public sealed class OceanTwoLayerFoamEditModeTests
     {
         string shader = File.ReadAllText(ShaderPath);
         Assert.That(shader, Does.Contain("input.positionWS.y - rawFloorPosWS.y"));
-        Assert.That(shader, Does.Contain("EvaluateRawContactFoam(sceneDepth, depthGap, contactDepth, rawWaveFoam, macroSlope)"));
+        Assert.That(shader, Does.Contain("EvaluateRawContactFoam(sceneDepth, depthGap, contactDepth,"));
+        Assert.That(shader, Does.Not.Contain("lerp(0.72, 1.0, crestWeight)"));
+        Assert.That(shader, Does.Contain("footprintArea"));
+        Assert.That(shader, Does.Not.Contain("smoothstep(0.0, 1e-4, abs(det))"));
         Assert.That(shader, Does.Match(@"EvaluateFoamLayers\(rawWaveFoam, rawContactFoam,[^{}]+"
             + @"ddx\(input\.positionWS\)[^{}]+ddy\(input\.positionWS\)[^{}]+"
             + @"ddx\(foamLayers\.heightField\)[^{}]+ddy\(foamLayers\.heightField\)[^{}]+"

@@ -666,7 +666,9 @@ Shader "Water/FFT Ocean"
 
                 float waveFoam = raw0.a * _BandWeight.x + raw1.a * _BandWeight.y
                     + raw2.a * _BandWeight.z + raw3.a * _BandWeight.w;
-                surface.foam = saturate(waveFoam * _FoamOpacity) * exp(-distanceWS / max(1.0, _FoamDistance));
+                // 保留未受 _FoamOpacity 预压扁的波峰破碎信号，避免低不透明度预设下在阈值判定前把白帽数学归零；
+                // _FoamOpacity 改为仅控制白沫层的显现权重（见 EvaluateFoamLayers）。
+                surface.foam = saturate(waveFoam) * exp(-distanceWS / max(1.0, _FoamDistance));
                 return surface;
             }
 
@@ -685,15 +687,25 @@ Shader "Water/FFT Ocean"
                 return result;
             }
 
-            // 接触带由未扰动的场景深度定位，用世界空间竖直水深决定实际宽度。
+            // 接触带由未扰动的场景深度定位，结合迎浪朝向与世界空间低频噪声打断连续性，避免礁石四周出现均匀贴纸白边。
             float EvaluateRawContactFoam(float sceneDepth, float depthGap, float contactDepth,
-                float rawWaveFoam, float2 macroSlope)
+                float rawWaveFoam, float2 macroSlope, float2 worldXZ, float2 coastalInwardNormalXZ)
             {
                 float validSceneContact = smoothstep(0.0, 0.035, depthGap)
                     * (1.0 - step(0.999 * _ProjectionParams.z, sceneDepth));
-                float depthFalloff = pow(1.0 - saturate(contactDepth / max(0.05, _ContactWidth)), 1.65);
-                float crestWeight = saturate(rawWaveFoam * 1.5 + length(macroSlope));
-                return validSceneContact * depthFalloff * _ContactFoam * lerp(0.72, 1.0, crestWeight);
+                float2 windDir = ResolveOceanWindDirectionXZ();
+                float simTime = OceanSimulationTime();
+                float hasShoreNormal = step(0.25, dot(coastalInwardNormalXZ, coastalInwardNormalXZ));
+                float windward = lerp(0.55, saturate(dot(windDir, coastalInwardNormalXZ) * 0.60 + 0.45), hasShoreNormal);
+                float macroBreakup = CoastalValueNoise(worldXZ * 0.22 - windDir * (simTime * 0.12));
+                float fineBreakup = CoastalValueNoise(worldXZ * 0.65 + float2(11.3, 5.7) + macroSlope * 0.8);
+                float breakup = smoothstep(0.18, 0.84, macroBreakup * 0.62 + fineBreakup * 0.38);
+
+                float localWidth = max(0.05, _ContactWidth) * lerp(0.28, 1.10, breakup * (0.42 + 0.58 * windward));
+                float depthFalloff = pow(1.0 - saturate(contactDepth / localWidth), 1.95);
+                float crestWeight = saturate(rawWaveFoam * 1.35 + length(macroSlope) * 1.15);
+                float contactEnergy = saturate(0.18 + 0.50 * windward * breakup + 0.45 * crestWeight);
+                return validSceneContact * depthFalloff * _ContactFoam * contactEnergy;
             }
 
             struct OceanFoamLayers
@@ -742,8 +754,11 @@ Shader "Water/FFT Ocean"
                 float2 restDx, float2 restDy, float2 macroSlope, float2 macroSlopeDx, float2 macroSlopeDy, float distanceWS)
             {
                 OceanFoamLayers layers = (OceanFoamLayers)0;
-                float rawTotalFoam = saturate(max(rawWaveFoam, rawContactFoam)
-                    + min(rawWaveFoam, rawContactFoam) * 0.35);
+                float waveOpacityGain = saturate(_FoamOpacity * 1.45);
+                float waveDisplayScale = saturate(_FoamOpacity);
+                float displayWaveFoam = saturate(rawWaveFoam * max(waveDisplayScale, 0.35 * smoothstep(0.0, 0.15, _FoamOpacity)));
+                float rawTotalFoam = saturate(max(displayWaveFoam, rawContactFoam)
+                    + min(displayWaveFoam, rawContactFoam) * 0.35);
                 float capThreshold = clamp(_FoamCapThreshold, 0.1, 0.92);
             #if defined(_OCEAN_FOAM_DETAIL)
                 bool hasFoam = rawTotalFoam > 0.015 || wakeBubbleMask > 0.0 || rawWaveFoam > capThreshold - 0.12;
@@ -753,8 +768,10 @@ Shader "Water/FFT Ocean"
                 UNITY_BRANCH
                 if (hasFoam)
                 {
-                    float waveCap = smoothstep(capThreshold - 0.12, min(0.98, capThreshold + 0.36), rawWaveFoam);
-                    float innerContactCollar = smoothstep(0.18, 0.68, rawContactFoam);
+                    // 白帽阈值基于未压扁的 rawWaveFoam 触发，再用 _FoamOpacity 温和调节显现度，彻底消除低不透明度下白帽归零。
+                    float waveCap = smoothstep(capThreshold - 0.12, min(0.98, capThreshold + 0.32), rawWaveFoam)
+                        * lerp(waveOpacityGain, 1.0, saturate(rawContactFoam * 1.5 + wakeBubbleMask));
+                    float innerContactCollar = smoothstep(0.24, 0.74, rawContactFoam);
 
                     float wakeCloud = wakeBubbleMask;
                     float churnEnvelope = smoothstep(0.08, 0.78, rawTotalFoam);
@@ -781,11 +798,11 @@ Shader "Water/FFT Ocean"
                         * _FoamLaceStrength);
 
                     float rawCap = saturate(max(waveCap, innerContactCollar));
-                    float coreThreshold = lerp(0.86, 0.16, rawCap);
+                    float coreThreshold = lerp(0.84, 0.16, rawCap);
                     float capErosion = smoothstep(coreThreshold - laceSoft, coreThreshold + laceSoft, thickCore)
                         * smoothstep(0.04, 0.25, rawCap);
-                    float tightWaterline = smoothstep(0.42, 0.80, rawContactFoam)
-                        * smoothstep(0.12, 0.58, thickCore * 0.65 + laceWeb * 0.35);
+                    float tightWaterline = smoothstep(0.52, 0.88, rawContactFoam)
+                        * smoothstep(0.24, 0.70, thickCore * 0.55 + laceWeb * 0.45);
                     layers.capMask = saturate(max(lerp(rawCap * 0.88, capErosion, detailErosionFade), tightWaterline));
 
                     float foamHeightPresence = saturate(0.45 * smoothstep(0.05, 0.65, layers.laceMask)
@@ -1256,6 +1273,7 @@ Shader "Water/FFT Ocean"
                 float breakerFoam = 0.0;
                 float coastalWaterDepth = 0.0;
                 float coastalDepthMask = 0.0;
+                float2 coastalInwardNormalXZ = 0.0;
             #if defined(_DEBUG_MODE_BANDLOD)
                 float3 coastalDebug = 0.0;
             #endif
@@ -1270,6 +1288,7 @@ Shader "Water/FFT Ocean"
                     breakerFoam = coastalWave.breakerFoam;
                     coastalWaterDepth = max(0.0, field.waterDepth);
                     coastalDepthMask = field.domainMask;
+                    coastalInwardNormalXZ = field.inwardNormalXZ * field.domainMask;
                 #if defined(_DEBUG_MODE_BANDLOD)
                     float maxDepth = max(0.01, _OceanCoastalFieldParams.y);
                     float sdfRange = max(0.1, _OceanCoastalWaveParams.x * 2.5);
@@ -1290,7 +1309,8 @@ Shader "Water/FFT Ocean"
                 float wakeBubbleMask = smoothstep(0.08, 0.58, wakeFoam);
                 float dynCrestSignal = smoothstep(0.03, 0.14, dynWave.r) * smoothstep(0.08, 0.36, length(dynSlope));
                 float wakeSurfaceFoam = max(wakeFoam * dynCrestSignal * 0.85, smoothstep(0.32, 0.82, wakeFoam) * 0.72);
-                float rawWaveFoam = saturate(surface.foam * shoreFoamScale + breakerFoam + wakeSurfaceFoam);
+                float openOceanWaveFoam = surface.foam * shoreFoamScale * smoothstep(0.0, 0.05, _FoamOpacity);
+                float rawWaveFoam = saturate(openOceanWaveFoam + breakerFoam + wakeSurfaceFoam);
                 float2 macroSlope = surface.slope;
                 float3 macroNormal = normalize(float3(-macroSlope.x, 1.0, -macroSlope.y));
 
@@ -1309,7 +1329,8 @@ Shader "Water/FFT Ocean"
                     : sceneVerticalDepth;
                 float2 macroSlopeDx = ddx(macroSlope);
                 float2 macroSlopeDy = ddy(macroSlope);
-                float rawContactFoam = EvaluateRawContactFoam(sceneDepth, depthGap, contactDepth, rawWaveFoam, macroSlope);
+                float rawContactFoam = EvaluateRawContactFoam(sceneDepth, depthGap, contactDepth,
+                    rawWaveFoam, macroSlope, input.restPosition, coastalInwardNormalXZ);
                 OceanFoamLayers foamLayers = EvaluateFoamLayers(rawWaveFoam, rawContactFoam, wakeBubbleMask,
                     input.restPosition, restDx, restDy, macroSlope, macroSlopeDx, macroSlopeDy, distanceWS);
                 float finalFoam = foamLayers.finalFoam;
@@ -1322,8 +1343,11 @@ Shader "Water/FFT Ocean"
                 float3 r1 = cross(dPosDy, macroNormal);
                 float3 r2 = cross(macroNormal, dPosDx);
                 float det = dot(dPosDx, r1);
-                float detMask = smoothstep(0.0, 1e-4, abs(det));
-                float3 rawFoamGrad = detMask * sign(det) * (dHeightDx * r1 + dHeightDy * r2) / max(abs(det), 1e-4);
+                // 相对像素足迹面积阈值（替代 1e-4 绝对阈值），防止 4K 近景 3D 泡沫浮雕法线坍塌（C-21）。
+                float footprintArea = length(dPosDx) * length(dPosDy);
+                float detEps = max(1e-10, footprintArea * 1e-3);
+                float detMask = smoothstep(0.0, detEps, abs(det));
+                float3 rawFoamGrad = detMask * sign(det) * (dHeightDx * r1 + dHeightDy * r2) / max(abs(det), detEps);
                 float3 foamGrad = rawFoamGrad * 0.28;
                 float gradLen = length(foamGrad);
                 foamGrad *= rcp(1.0 + gradLen * 0.65);

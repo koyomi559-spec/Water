@@ -51,13 +51,16 @@ namespace Water.Editor
                     float frothyPores = largeWall * 0.60f + medWall * 0.40f;
                     float wispyWeb = Mathf.Max(largeLace * 0.80f, medLace * 0.72f);
                     float combined = frothyPores * (0.45f + 0.55f * clump) + wispyWeb * (0.35f + 0.35f * detail);
-                    float web = Mathf.Clamp01((combined - 0.18f) / 0.82f);
+                    float laceWeb = Mathf.Clamp01((combined - 0.18f) / 0.82f);
+                    float thickCore = Mathf.Clamp01((frothyPores * (0.48f + 0.52f * clump) + clump * 0.25f - 0.14f) / 0.82f);
 
                     float bubble = 1f - SmoothRange(0.10f, 0.48f, bubbles.GetDistances(wu, wv).x);
-                    float microBubble = 1f - SmoothRange(0.06f, 0.44f, microBubbles.GetDistances(u, v).x);
-                    float grains = Mathf.Clamp01((bubble * 0.55f + microBubble * 0.45f + detail * 0.25f - 0.12f) / 0.84f);
-                    float preview = Mathf.Clamp01(web * 0.72f + grains * 0.28f);
-                    pixels[y * size + x] = new Color32(ToByte(web), ToByte(grains), ToByte(preview), 255);
+                    float microBubbleRaw = 1f - SmoothRange(0.06f, 0.44f, microBubbles.GetDistances(u, v).x);
+                    float microBubble = Mathf.Clamp01((bubble * 0.55f + microBubbleRaw * 0.45f + detail * 0.25f - 0.12f) / 0.84f);
+                    // 严格对齐 FFTOcean.shader 4 通道契约（C-52）：R=Cap Core, G=Lace Web, B=Micro Bubble, A=3D Relief Height。
+                    float heightField = Mathf.Clamp01((thickCore * 0.55f + laceWeb * 0.30f + microBubble * 0.20f - 0.06f) / 0.88f);
+                    pixels[y * size + x] = new Color32(
+                        ToByte(thickCore), ToByte(laceWeb), ToByte(microBubble), ToByte(heightField));
                 }
             }
 
@@ -111,6 +114,8 @@ namespace Water.Editor
 
                 importer.textureType = TextureImporterType.Default;
                 importer.sRGBTexture = false;
+                importer.alphaSource = TextureImporterAlphaSource.FromInput;
+                importer.alphaIsTransparency = false;
                 importer.wrapMode = TextureWrapMode.Repeat;
                 importer.mipmapEnabled = true;
                 importer.filterMode = FilterMode.Trilinear;
@@ -171,12 +176,15 @@ namespace Water.Editor
                     float[] grid = grids[o];
                     float gx = Mathf.Repeat(u, 1f) * freq;
                     float gy = Mathf.Repeat(v, 1f) * freq;
-                    int x0 = Mathf.FloorToInt(gx);
-                    int y0 = Mathf.FloorToInt(gy);
+                    int rawX0 = Mathf.FloorToInt(gx);
+                    int rawY0 = Mathf.FloorToInt(gy);
+                    float fx = Mathf.Clamp01(gx - rawX0);
+                    float fy = Mathf.Clamp01(gy - rawY0);
+                    // 防 IEEE-754 float32 在极小负坐标处 Repeat 舍入为 1.0f 引发数组越界（C-16）。
+                    int x0 = ((rawX0 % freq) + freq) % freq;
+                    int y0 = ((rawY0 % freq) + freq) % freq;
                     int x1 = (x0 + 1) % freq;
                     int y1 = (y0 + 1) % freq;
-                    float fx = gx - x0;
-                    float fy = gy - y0;
                     fx = fx * fx * (3f - 2f * fx);
                     fy = fy * fy * (3f - 2f * fy);
                     float a = Mathf.Lerp(grid[y0 * freq + x0], grid[y0 * freq + x1], fx);
@@ -210,10 +218,12 @@ namespace Water.Editor
             {
                 float gridX = Mathf.Repeat(u, 1f) * count;
                 float gridY = Mathf.Repeat(v, 1f) * count;
-                int cellX = Mathf.FloorToInt(gridX);
-                int cellY = Mathf.FloorToInt(gridY);
-                float localX = gridX - cellX;
-                float localY = gridY - cellY;
+                int rawCellX = Mathf.FloorToInt(gridX);
+                int rawCellY = Mathf.FloorToInt(gridY);
+                float localX = Mathf.Clamp01(gridX - rawCellX);
+                float localY = Mathf.Clamp01(gridY - rawCellY);
+                int cellX = ((rawCellX % count) + count) % count;
+                int cellY = ((rawCellY % count) + count) % count;
                 float nearest = float.PositiveInfinity;
                 float second = float.PositiveInfinity;
 

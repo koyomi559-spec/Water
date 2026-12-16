@@ -140,11 +140,11 @@ public sealed class OceanSpectrumPresetEditModeTests
     }
 
     [TestCase(BuiltInOceanProfile.GoldenCinematic, 13.5f, 160000f, 0.72f,
-        1.10f, 0.92f, 0.72f, 0.58f, 0.48f, 1.28f, 0.24f, 0.42f, 0f, 420f)]
+        1.10f, 0.92f, 0.72f, 0.58f, 0.64f, 1.28f, 0.24f, 0.42f, 0f, 420f)]
     [TestCase(BuiltInOceanProfile.CrystalShallows, 7.5f, 45000f, 0.55f,
         0.65f, 0.70f, 0.68f, 0.62f, 0.28f, 1.05f, 0.28f, 0.22f, 0f, 520f)]
     [TestCase(BuiltInOceanProfile.NordicStorm, 18f, 140000f, 0.36f,
-        1.06f, 0.98f, 0.90f, 0.84f, 0.44f, 1.42f, 0.20f, 0.58f, 0.55f, 240f)]
+        1.06f, 0.98f, 0.90f, 0.84f, 0.92f, 1.42f, 0.20f, 0.58f, 0.55f, 240f)]
     public void ApplyBuiltInProfile_SetsSpecifiedSeaState(BuiltInOceanProfile profile, float windSpeed, float fetch,
         float swell, float band0, float band1, float band2, float band3, float foam, float normal, float capillary,
         float troughAO, float rain, float fog)
@@ -163,12 +163,12 @@ public sealed class OceanSpectrumPresetEditModeTests
         Assert.That(to.fogDistance, Is.EqualTo(fog));
     }
 
-    [TestCase(BuiltInOceanProfile.GoldenCinematic, new float[] { 0.56f, 0.58f, 0.60f, 0.60f },
-        new float[] { 0.14f, 0.10f, 0.05f, 0.03f }, 0.06f)]
-    [TestCase(BuiltInOceanProfile.CrystalShallows, new float[] { 0.48f, 0.50f, 0.52f, 0.54f },
-        new float[] { 0.08f, 0.06f, 0.03f, 0.02f }, 0.075f)]
-    [TestCase(BuiltInOceanProfile.NordicStorm, new float[] { 0.42f, 0.46f, 0.52f, 0.54f },
-        new float[] { 0.08f, 0.065f, 0.04f, 0.025f }, 0.09f)]
+    [TestCase(BuiltInOceanProfile.GoldenCinematic, new float[] { 0.70f, 0.72f, 0.70f, 0.68f },
+        new float[] { 0.24f, 0.18f, 0.09f, 0.05f }, 0.06f)]
+    [TestCase(BuiltInOceanProfile.CrystalShallows, new float[] { 0.58f, 0.60f, 0.62f, 0.62f },
+        new float[] { 0.10f, 0.08f, 0.04f, 0.02f }, 0.075f)]
+    [TestCase(BuiltInOceanProfile.NordicStorm, new float[] { 0.78f, 0.80f, 0.78f, 0.74f },
+        new float[] { 0.34f, 0.26f, 0.14f, 0.08f }, 0.055f)]
     public void ApplyBuiltInProfile_SetsBandFoamWithoutReplacingWaveSettings(BuiltInOceanProfile profile,
         float[] bias, float[] addition, float decayRate)
     {

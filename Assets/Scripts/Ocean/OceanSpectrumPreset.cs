@@ -192,9 +192,9 @@ namespace Water.Ocean
                     preset.primaryWind.fetch = 160000f;
                     preset.primaryWind.swell = 0.72f;
                     preset.bandWeights = new Vector4(1.10f, 0.92f, 0.72f, 0.58f);
-                    preset.foamOpacity = 0.48f;
-                    preset.ApplyBandFoam(new Vector4(0.56f, 0.58f, 0.60f, 0.60f),
-                        new Vector4(0.14f, 0.10f, 0.05f, 0.03f), 0.06f);
+                    preset.foamOpacity = 0.64f;
+                    preset.ApplyBandFoam(new Vector4(0.70f, 0.72f, 0.70f, 0.68f),
+                        new Vector4(0.24f, 0.18f, 0.09f, 0.05f), 0.06f);
                     preset.normalStrength = 1.28f;
                     preset.capillaryNormalStrength = 0.24f;
                     preset.troughAOStrength = 0.42f;
@@ -213,8 +213,8 @@ namespace Water.Ocean
                     preset.primaryWind.swell = 0.55f;
                     preset.bandWeights = new Vector4(0.65f, 0.70f, 0.68f, 0.62f);
                     preset.foamOpacity = 0.28f;
-                    preset.ApplyBandFoam(new Vector4(0.48f, 0.50f, 0.52f, 0.54f),
-                        new Vector4(0.08f, 0.06f, 0.03f, 0.02f), 0.075f);
+                    preset.ApplyBandFoam(new Vector4(0.58f, 0.60f, 0.62f, 0.62f),
+                        new Vector4(0.10f, 0.08f, 0.04f, 0.02f), 0.075f);
                     preset.normalStrength = 1.05f;
                     preset.capillaryNormalStrength = 0.28f;
                     preset.troughAOStrength = 0.22f;
@@ -232,9 +232,9 @@ namespace Water.Ocean
                     preset.primaryWind.fetch = 140000f;
                     preset.primaryWind.swell = 0.36f;
                     preset.bandWeights = new Vector4(1.06f, 0.98f, 0.90f, 0.84f);
-                    preset.foamOpacity = 0.44f;
-                    preset.ApplyBandFoam(new Vector4(0.42f, 0.46f, 0.52f, 0.54f),
-                        new Vector4(0.08f, 0.065f, 0.04f, 0.025f), 0.09f);
+                    preset.foamOpacity = 0.92f;
+                    preset.ApplyBandFoam(new Vector4(0.78f, 0.80f, 0.78f, 0.74f),
+                        new Vector4(0.34f, 0.26f, 0.14f, 0.08f), 0.055f);
                     preset.normalStrength = 1.42f;
                     preset.capillaryNormalStrength = 0.20f;
                     preset.troughAOStrength = 0.58f;

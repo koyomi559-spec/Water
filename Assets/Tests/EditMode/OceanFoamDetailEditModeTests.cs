@@ -23,8 +23,10 @@ public sealed class OceanFoamDetailEditModeTests
 
             Color32[] pixels = texture.GetPixels32();
             CollectionAssert.AreEqual(pixels, repeat.GetPixels32());
-            AssertChannel(pixels, size, isRed: true);
-            AssertChannel(pixels, size, isRed: false);
+            AssertChannel(pixels, size, 0, "R");
+            AssertChannel(pixels, size, 1, "G");
+            AssertChannel(pixels, size, 2, "B");
+            AssertChannel(pixels, size, 3, "A");
         }
         finally
         {
@@ -33,9 +35,8 @@ public sealed class OceanFoamDetailEditModeTests
         }
     }
 
-    private static void AssertChannel(Color32[] pixels, int size, bool isRed)
+    private static void AssertChannel(Color32[] pixels, int size, int channelIndex, string channel)
     {
-        string channel = isRed ? "R" : "G";
         float sum = 0f;
         float minimum = 1f;
         float maximum = 0f;
@@ -48,7 +49,7 @@ public sealed class OceanFoamDetailEditModeTests
             for (int x = 0; x < size; x++)
             {
                 int index = y * size + x;
-                float value = ReadChannel(pixels[index], isRed);
+                float value = ReadChannel(pixels[index], channelIndex);
                 sum += value;
                 minimum = Mathf.Min(minimum, value);
                 maximum = Mathf.Max(maximum, value);
@@ -56,20 +57,20 @@ public sealed class OceanFoamDetailEditModeTests
                 // Treat the repeat boundary as one more neighboring texel step per row or column.
                 if (x + 1 < size)
                 {
-                    adjacentX += Mathf.Abs(value - ReadChannel(pixels[index + 1], isRed));
+                    adjacentX += Mathf.Abs(value - ReadChannel(pixels[index + 1], channelIndex));
                 }
                 else
                 {
-                    seamX += Mathf.Abs(value - ReadChannel(pixels[y * size], isRed));
+                    seamX += Mathf.Abs(value - ReadChannel(pixels[y * size], channelIndex));
                 }
 
                 if (y + 1 < size)
                 {
-                    adjacentY += Mathf.Abs(value - ReadChannel(pixels[index + size], isRed));
+                    adjacentY += Mathf.Abs(value - ReadChannel(pixels[index + size], channelIndex));
                 }
                 else
                 {
-                    seamY += Mathf.Abs(value - ReadChannel(pixels[x], isRed));
+                    seamY += Mathf.Abs(value - ReadChannel(pixels[x], channelIndex));
                 }
             }
         }
@@ -86,5 +87,14 @@ public sealed class OceanFoamDetailEditModeTests
             $"{channel} bottom/top continuity");
     }
 
-    private static float ReadChannel(Color32 texel, bool isRed) => (isRed ? texel.r : texel.g) / 255f;
+    private static float ReadChannel(Color32 texel, int channelIndex)
+    {
+        switch (channelIndex)
+        {
+            case 0: return texel.r / 255f;
+            case 1: return texel.g / 255f;
+            case 2: return texel.b / 255f;
+            default: return texel.a / 255f;
+        }
+    }
 }

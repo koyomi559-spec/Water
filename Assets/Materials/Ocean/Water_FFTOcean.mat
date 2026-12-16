@@ -105,7 +105,7 @@ Material:
     - _FoamEdgeSoftness: 0.12
     - _FoamFlowSpeed: 0.03
     - _FoamLaceStrength: 1.05
-    - _FoamOpacity: 0.48
+    - _FoamOpacity: 0.64
     - _FoamReliefStrength: 1.25
     - _FoamRoughness: 0.42
     - _FoamShadowFloor: 0.27
