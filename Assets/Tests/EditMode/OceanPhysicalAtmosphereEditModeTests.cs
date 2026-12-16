@@ -180,17 +180,26 @@ public sealed class OceanPhysicalAtmosphereEditModeTests
         MethodInfo refresh = FeatureType.GetMethod("RefreshLutsImmediate", NonPublicInstance);
         Assert.That(refresh.Invoke(feature, new object[] { sun, 12f }), Is.True);
         int initialBakeCount = Counter(feature, "LutBakeCount");
+        int initialMediumBakeCount = Counter(feature, "MediumLutBakeCount");
         Assert.That(initialBakeCount, Is.EqualTo(1));
+        Assert.That(initialMediumBakeCount, Is.EqualTo(1));
         Assert.That(refresh.Invoke(feature, new object[] { sun, 12f }), Is.True);
         Assert.That(Counter(feature, "LutBakeCount"), Is.EqualTo(initialBakeCount));
+        // Small vertical jitter (<2.5m) must not trigger any LUT rebake.
+        Assert.That(refresh.Invoke(feature, new object[] { sun, 12.1f }), Is.True);
+        Assert.That(Counter(feature, "LutBakeCount"), Is.EqualTo(initialBakeCount));
+        Assert.That(Counter(feature, "MediumLutBakeCount"), Is.EqualTo(initialMediumBakeCount));
         FeatureType.GetMethod("MarkDirty", NonPublicInstance).Invoke(feature, null);
         Assert.That(refresh.Invoke(feature, new object[] { sun, 12f }), Is.True);
         Assert.That(Counter(feature, "LutBakeCount"), Is.EqualTo(initialBakeCount + 1));
+        Assert.That(Counter(feature, "MediumLutBakeCount"), Is.EqualTo(initialMediumBakeCount + 1));
 
         controller.SetSunAngles(32f, 152f);
         sun = Shader.GetGlobalVector("_OceanAtmoSunDirection");
         Assert.That(refresh.Invoke(feature, new object[] { sun, 12f }), Is.True);
         Assert.That(Counter(feature, "LutBakeCount"), Is.EqualTo(initialBakeCount + 2));
+        // Sun-angle change must not rebake height/sun-independent Transmittance + MultiScatter LUTs.
+        Assert.That(Counter(feature, "MediumLutBakeCount"), Is.EqualTo(initialMediumBakeCount + 1));
         Assert.That(Shader.GetGlobalVector(EnvParams).x, Is.EqualTo(1f));
 
         using (var cmd = new CommandBuffer())

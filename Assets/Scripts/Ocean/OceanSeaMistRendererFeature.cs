@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -35,22 +36,44 @@ namespace Water.Ocean
 
         internal static OceanSeaMistRendererFeature ActiveInstance { get; private set; }
 
-        private readonly RTHandle[] history = new RTHandle[2];
+        private sealed class CameraTemporalState
+        {
+            public readonly RTHandle[] history = new RTHandle[2];
+            public int historyIndex;
+            public int jitterFrame;
+            public Matrix4x4 previousViewProj;
+            public Vector3 previousPosition;
+            public Vector3 previousForward;
+            public SeaMistDebugMode previousDebug;
+            public bool historyValid;
+
+            public void Reset()
+            {
+                historyValid = false;
+                jitterFrame = 0;
+            }
+
+            public void Release()
+            {
+                ReleaseTarget(ref history[0]);
+                ReleaseTarget(ref history[1]);
+                Reset();
+            }
+        }
+
+        private readonly Dictionary<Camera, CameraTemporalState> cameraStates = new Dictionary<Camera, CameraTemporalState>();
+        private readonly List<Camera> expiredCameras = new List<Camera>();
         private readonly Vector4[] lightPositions = new Vector4[MaxLights];
         private readonly Vector4[] lightColors = new Vector4[MaxLights];
         private readonly Vector4[] lightDirections = new Vector4[MaxLights];
         private readonly Vector3[] ambientDirections = { Vector3.up };
         private readonly Color[] ambientSamples = new Color[1];
-        private RTHandle injected, integrated;
+        private RTHandle integrated;
         private Texture3D fallbackNoise;
         private SeaMistPass pass;
-        private int injectKernel, temporalKernel, accumulateKernel;
-        private int historyIndex, jitterFrame;
-        private Camera historyCamera, deterministicCamera;
-        private Matrix4x4 previousViewProj;
-        private Vector3 previousPosition, previousForward;
-        private SeaMistDebugMode previousDebug;
-        private bool historyValid, deterministicPending;
+        private int injectKernel, accumulateKernel;
+        private Camera deterministicCamera;
+        private bool deterministicPending;
 
         public static float ComputeSliceDepth(float normalizedW) =>
             NearDepthMeters * Mathf.Pow(FarDepthMeters / NearDepthMeters, Mathf.Clamp01(normalizedW));
@@ -74,7 +97,6 @@ namespace Water.Ocean
                 return;
 
             injectKernel = seaMistCompute.FindKernel("CS_InjectAndScatter");
-            temporalKernel = seaMistCompute.FindKernel("CS_TemporalReproject");
             accumulateKernel = seaMistCompute.FindKernel("CS_AccumulateSlices");
             pass = new SeaMistPass(this) { renderPassEvent = passEvent };
             if (isActive)
@@ -102,9 +124,8 @@ namespace Water.Ocean
 
         public void ResetHistory()
         {
-            historyValid = false;
-            historyCamera = null;
-            jitterFrame = 0;
+            foreach (KeyValuePair<Camera, CameraTemporalState> entry in cameraStates)
+                entry.Value.Reset();
         }
 
         public void RequestDeterministicNextFrame(Camera camera = null)
@@ -112,6 +133,16 @@ namespace Water.Ocean
             deterministicPending = true;
             deterministicCamera = camera;
         }
+
+        private static RenderTextureDescriptor CreateFroxelDescriptor() =>
+            new RenderTextureDescriptor(FroxelWidth, FroxelHeight, FroxelFormat, 0)
+            {
+                dimension = TextureDimension.Tex3D,
+                volumeDepth = FroxelDepth,
+                enableRandomWrite = true,
+                useMipMap = false,
+                autoGenerateMips = false
+            };
 
         private bool EnsureResources()
         {
@@ -121,19 +152,8 @@ namespace Water.Ocean
                 || !SystemInfo.IsFormatSupported(FroxelFormat, FormatUsage.Render))
                 return false;
 
-            var descriptor = new RenderTextureDescriptor(FroxelWidth, FroxelHeight, FroxelFormat, 0)
-            {
-                dimension = TextureDimension.Tex3D,
-                volumeDepth = FroxelDepth,
-                enableRandomWrite = true,
-                useMipMap = false,
-                autoGenerateMips = false
-            };
-            bool changed = EnsureTarget(ref injected, descriptor, "Ocean Sea Mist Injected");
-            changed |= EnsureTarget(ref history[0], descriptor, "Ocean Sea Mist History 0");
-            changed |= EnsureTarget(ref history[1], descriptor, "Ocean Sea Mist History 1");
-            changed |= EnsureTarget(ref integrated, descriptor, "Ocean Sea Mist Integrated");
-            if (changed)
+            RenderTextureDescriptor descriptor = CreateFroxelDescriptor();
+            if (EnsureTarget(ref integrated, descriptor, "Ocean Sea Mist Integrated"))
                 ResetHistory();
             if (fallbackNoise == null)
             {
@@ -142,13 +162,50 @@ namespace Water.Ocean
                 fallbackNoise.SetPixels(new[] { Color.gray });
                 fallbackNoise.Apply(false, true);
             }
-            return injected.rt.IsCreated() && history[0].rt.IsCreated() && history[1].rt.IsCreated()
-                && integrated.rt.IsCreated();
+            return IsTargetReady(integrated);
         }
+
+        private CameraTemporalState EnsureCameraState(Camera camera)
+        {
+            if (cameraStates.Count > 1)
+                PruneExpiredCameras();
+            if (!cameraStates.TryGetValue(camera, out CameraTemporalState state))
+            {
+                state = new CameraTemporalState();
+                cameraStates.Add(camera, state);
+            }
+
+            RenderTextureDescriptor descriptor = CreateFroxelDescriptor();
+            bool changed = EnsureTarget(ref state.history[0], descriptor, "Ocean Sea Mist History 0");
+            changed |= EnsureTarget(ref state.history[1], descriptor, "Ocean Sea Mist History 1");
+            if (changed)
+                state.Reset();
+            return IsTargetReady(state.history[0]) && IsTargetReady(state.history[1]) ? state : null;
+        }
+
+        private void PruneExpiredCameras()
+        {
+            expiredCameras.Clear();
+            foreach (KeyValuePair<Camera, CameraTemporalState> entry in cameraStates)
+            {
+                if (entry.Key == null)
+                    expiredCameras.Add(entry.Key);
+            }
+            for (int i = 0; i < expiredCameras.Count; ++i)
+            {
+                Camera expired = expiredCameras[i];
+                cameraStates[expired].Release();
+                cameraStates.Remove(expired);
+            }
+            expiredCameras.Clear();
+        }
+
+        private static bool IsTargetReady(RTHandle target) =>
+            target != null && target.rt != null && target.rt.IsCreated();
 
         private static bool EnsureTarget(ref RTHandle target, RenderTextureDescriptor descriptor, string name)
         {
-            if (target != null && !target.rt.IsCreated())
+            if (target != null && (target.rt == null || !target.rt.IsCreated()))
                 ReleaseTarget(ref target);
             return RenderingUtils.ReAllocateIfNeeded(ref target, descriptor, FilterMode.Bilinear,
                 TextureWrapMode.Clamp, name: name);
@@ -263,14 +320,18 @@ namespace Water.Ocean
 
         private void Dispatch(CommandBuffer cmd, Camera camera, float weight, NativeArray<VisibleLight> lights, int mainLightIndex)
         {
+            CameraTemporalState state = EnsureCameraState(camera);
+            if (state == null)
+                return;
+
             Matrix4x4 viewProj = GL.GetGPUProjectionMatrix(camera.projectionMatrix, false) * camera.worldToCameraMatrix;
             Vector3 position = camera.transform.position;
             Vector3 forward = camera.transform.forward;
             bool deterministic = deterministicPending && (deterministicCamera == null || deterministicCamera == camera);
-            bool reuseHistory = historyValid && historyCamera == camera && previousDebug == debugMode
-                && (previousPosition - position).sqrMagnitude < 400f && Vector3.Dot(previousForward, forward) > 0.82f;
+            bool reuseHistory = state.historyValid && state.previousDebug == debugMode
+                && (state.previousPosition - position).sqrMagnitude < 400f && Vector3.Dot(state.previousForward, forward) > 0.82f;
             var settings = new Vector4(1f, NearDepthMeters, FarDepthMeters, weight);
-            var temporal = new Vector4(reuseHistory ? 1f : 0f, jitterFrame, deterministic ? 1f : 0f,
+            var temporal = new Vector4(reuseHistory ? 1f : 0f, state.jitterFrame, deterministic ? 1f : 0f,
                 SystemInfo.usesReversedZBuffer ? 0f : 1f);
 
             var compute = seaMistCompute;
@@ -281,14 +342,14 @@ namespace Water.Ocean
             cmd.SetComputeFloatParam(compute, DebugId, (float)debugMode);
             BindInjectionInputs(cmd, lights, mainLightIndex);
 
-            int next = 1 - historyIndex;
-            cmd.SetComputeMatrixParam(compute, "_OceanSeaMistPrevViewProj", previousViewProj);
-            cmd.SetComputeVectorParam(compute, "_OceanSeaMistPrevCamPos", previousPosition);
-            cmd.SetComputeTextureParam(compute, injectKernel, "_OceanSeaMistHistory", history[historyIndex].rt);
-            cmd.SetComputeTextureParam(compute, injectKernel, "_OceanSeaMistHistoryOut", history[next].rt);
+            int next = 1 - state.historyIndex;
+            cmd.SetComputeMatrixParam(compute, "_OceanSeaMistPrevViewProj", state.previousViewProj);
+            cmd.SetComputeVectorParam(compute, "_OceanSeaMistPrevCamPos", state.previousPosition);
+            cmd.SetComputeTextureParam(compute, injectKernel, "_OceanSeaMistHistory", state.history[state.historyIndex].rt);
+            cmd.SetComputeTextureParam(compute, injectKernel, "_OceanSeaMistHistoryOut", state.history[next].rt);
             cmd.DispatchCompute(compute, injectKernel, FroxelWidth / 8, FroxelHeight / 8, FroxelDepth / 4);
 
-            cmd.SetComputeTextureParam(compute, accumulateKernel, "_OceanSeaMistReprojected", history[next].rt);
+            cmd.SetComputeTextureParam(compute, accumulateKernel, "_OceanSeaMistReprojected", state.history[next].rt);
             cmd.SetComputeTextureParam(compute, accumulateKernel, "_OceanSeaMistIntegratedOut", integrated.rt);
             cmd.DispatchCompute(compute, accumulateKernel, FroxelWidth / 8, FroxelHeight / 8, 1);
 
@@ -298,14 +359,13 @@ namespace Water.Ocean
             cmd.SetGlobalMatrix(ViewProjId, viewProj);
             cmd.SetGlobalFloat(DebugId, (float)debugMode);
 
-            historyIndex = next;
-            historyValid = true;
-            historyCamera = camera;
-            previousViewProj = viewProj;
-            previousPosition = position;
-            previousForward = forward;
-            previousDebug = debugMode;
-            jitterFrame = (jitterFrame + 1) % 64;
+            state.historyIndex = next;
+            state.historyValid = true;
+            state.previousViewProj = viewProj;
+            state.previousPosition = position;
+            state.previousForward = forward;
+            state.previousDebug = debugMode;
+            state.jitterFrame = (state.jitterFrame + 1) % 64;
             if (deterministic)
             {
                 deterministicPending = false;
@@ -321,13 +381,13 @@ namespace Water.Ocean
 
         protected override void Dispose(bool disposing)
         {
-            ReleaseTarget(ref injected);
-            ReleaseTarget(ref history[0]);
-            ReleaseTarget(ref history[1]);
+            foreach (KeyValuePair<Camera, CameraTemporalState> entry in cameraStates)
+                entry.Value.Release();
+            cameraStates.Clear();
+            expiredCameras.Clear();
             ReleaseTarget(ref integrated);
             CoreUtils.Destroy(fallbackNoise);
             fallbackNoise = null;
-            ResetHistory();
             deterministicCamera = null;
             deterministicPending = false;
             pass = null;

@@ -1,5 +1,4 @@
 #pragma kernel CS_InjectAndScatter
-#pragma kernel CS_TemporalReproject
 #pragma kernel CS_AccumulateSlices
 
 Texture2D<float4> _OceanMainDisplacementTex;
@@ -8,10 +7,8 @@ Texture2D<float4> _OceanTransmittanceLut;
 Texture2D<float4> _OceanCloudShadowMap;
 Texture3D<float4> _OceanSeaMistShapeNoise;
 Texture3D<float4> _OceanSeaMistDetailNoise;
-Texture3D<float4> _OceanSeaMistInjected;
 Texture3D<float4> _OceanSeaMistHistory;
 Texture3D<float4> _OceanSeaMistReprojected;
-RWTexture3D<float4> _OceanSeaMistInjectedOut;
 RWTexture3D<float4> _OceanSeaMistHistoryOut;
 RWTexture3D<float4> _OceanSeaMistIntegratedOut;
 SamplerState sampler_LinearClamp;
@@ -312,35 +309,6 @@ void CS_InjectAndScatter(uint3 id : SV_DispatchThreadID)
         }
     }
     _OceanSeaMistHistoryOut[id] = injected;
-}
-
-[numthreads(8, 8, 4)]
-void CS_TemporalReproject(uint3 id : SV_DispatchThreadID)
-{
-    if (any(id >= kGrid))
-        return;
-    float4 current = _OceanSeaMistInjected.Load(int4(id, 0));
-    [branch]
-    if (_OceanSeaMistTemporalParams.x > 0.5 && _OceanSeaMistTemporalParams.z < 0.5 && current.a > 0.0)
-    {
-        float3 positionWS = _OceanSeaMistCamPos.xyz + FroxelRay(id.xy) * SliceDepth(id.z + 0.5);
-        float4 previous = mul(_OceanSeaMistPrevViewProj, float4(positionWS, 1.0));
-        if (previous.w > 1e-5)
-        {
-            float3 ndc = previous.xyz / previous.w;
-            float2 uv = ndc.xy * 0.5 + 0.5;
-            float depth = distance(positionWS, _OceanSeaMistPrevCamPos.xyz);
-            if (all(uv >= 0.0) && all(uv <= 1.0) && ndc.z >= 0.0 && ndc.z <= 1.0
-                && depth >= _OceanSeaMistParams.y && depth <= _OceanSeaMistParams.z)
-            {
-                float w = log(depth / _OceanSeaMistParams.y) / log(_OceanSeaMistParams.z / _OceanSeaMistParams.y);
-                float4 history = _OceanSeaMistHistory.SampleLevel(sampler_LinearClamp, float3(uv, w), 0);
-                float agreement = min(current.a, history.a) / max(1e-5, max(current.a, history.a));
-                current = lerp(current, history, 0.85 * agreement);
-            }
-        }
-    }
-    _OceanSeaMistHistoryOut[id] = current;
 }
 
 [numthreads(8, 8, 1)]

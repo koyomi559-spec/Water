@@ -37,7 +37,9 @@ namespace Water.Ocean
         private ComputeShader kernelSource;
         private int transmittanceKernel, multiScatterKernel, skyViewKernel, skyEnvKernel, aerialKernel;
         private AtmospherePass lutPass, aerialPass;
+        private AtmosphereMediumKey bakedMediumKey;
         private AtmosphereLutKey bakedKey;
+        private bool hasBakedMedium;
         private bool hasBakedLuts;
         private bool dirty = true;
 
@@ -48,6 +50,7 @@ namespace Water.Ocean
         internal RenderTexture SkyViewLut => skyView;
         internal bool HasBakedLuts => hasBakedLuts;
         internal float BakedViewHeightKm => bakedKey.HeightKm;
+        internal int MediumLutBakeCount { get; private set; }
         internal int LutBakeCount { get; private set; }
         internal int AerialDispatchCount { get; private set; }
 
@@ -104,7 +107,8 @@ namespace Water.Ocean
 
         private static AtmosphereLutKey GetKey(Vector3 sunDirection, float cameraHeightMeters)
         {
-            float heightKm = Mathf.Clamp(cameraHeightMeters * 0.001f + 0.01f, 0.002f, 99.99f);
+            float rawHeightKm = Mathf.Clamp(cameraHeightMeters * 0.001f + 0.01f, 0.002f, 99.99f);
+            float heightKm = Mathf.Clamp(Mathf.Round(rawHeightKm * 200f) * 0.005f, 0.002f, 99.99f);
             return new AtmosphereLutKey(
                 sunDirection.sqrMagnitude > 1e-8f ? sunDirection.normalized : Vector3.up, heightKm,
                 Shader.GetGlobalVector(OceanAtmosphereController.RayleighMieId),
@@ -172,6 +176,7 @@ namespace Water.Ocean
                 filterMode = mipCount > 1 ? FilterMode.Trilinear : FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp
             };
+            hasBakedMedium = false;
             hasBakedLuts = false;
             return target.Create();
         }
@@ -188,15 +193,25 @@ namespace Water.Ocean
 
         private void BakeAndBindLuts(CommandBuffer cmd, AtmosphereLutKey key)
         {
-            if (dirty || !hasBakedLuts || !bakedKey.Equals(key))
+            var mediumKey = new AtmosphereMediumKey(key.RayleighMie);
+            bool needMedium = dirty || !hasBakedMedium || !bakedMediumKey.Equals(mediumKey);
+            bool needSky = dirty || !hasBakedLuts || needMedium || !bakedKey.Equals(key);
+            if (needSky)
             {
                 SetAtmosphereParams(cmd, key);
-                cmd.SetComputeTextureParam(atmosphereCompute, transmittanceKernel, "_TransmittanceLutOut", transmittance);
-                cmd.DispatchCompute(atmosphereCompute, transmittanceKernel, 32, 8, 1);
+                if (needMedium)
+                {
+                    cmd.SetComputeTextureParam(atmosphereCompute, transmittanceKernel, "_TransmittanceLutOut", transmittance);
+                    cmd.DispatchCompute(atmosphereCompute, transmittanceKernel, 32, 8, 1);
 
-                cmd.SetComputeTextureParam(atmosphereCompute, multiScatterKernel, "_TransmittanceLut", transmittance);
-                cmd.SetComputeTextureParam(atmosphereCompute, multiScatterKernel, "_MultiScatterLutOut", multiScatter);
-                cmd.DispatchCompute(atmosphereCompute, multiScatterKernel, 4, 4, 1);
+                    cmd.SetComputeTextureParam(atmosphereCompute, multiScatterKernel, "_TransmittanceLut", transmittance);
+                    cmd.SetComputeTextureParam(atmosphereCompute, multiScatterKernel, "_MultiScatterLutOut", multiScatter);
+                    cmd.DispatchCompute(atmosphereCompute, multiScatterKernel, 4, 4, 1);
+
+                    bakedMediumKey = mediumKey;
+                    hasBakedMedium = true;
+                    ++MediumLutBakeCount;
+                }
 
                 cmd.SetComputeTextureParam(atmosphereCompute, skyViewKernel, "_TransmittanceLut", transmittance);
                 cmd.SetComputeTextureParam(atmosphereCompute, skyViewKernel, "_MultiScatterLut", multiScatter);
@@ -218,7 +233,7 @@ namespace Water.Ocean
             cmd.SetGlobalTexture(MultiScatterId, multiScatter);
             cmd.SetGlobalTexture(SkyViewId, skyView);
             cmd.SetGlobalTexture(SkyEnvId, skyEnvMap);
-            cmd.SetGlobalVector(SkyEnvParamsId, new Vector4(1f, 0f, SkyEnvMipCount - 1, key.HeightKm));
+            cmd.SetGlobalVector(SkyEnvParamsId, new Vector4(1f, 0f, SkyEnvMipCount - 1, bakedKey.HeightKm));
         }
 
         private void DispatchAerial(CommandBuffer cmd, Camera camera, Matrix4x4 viewProj, Vector3 sun, float jitterFrame)
@@ -274,6 +289,7 @@ namespace Water.Ocean
             ReleaseTexture(ref skyView);
             ReleaseTexture(ref skyEnvMap);
             ReleaseTexture(ref aerialPerspective);
+            hasBakedMedium = false;
             hasBakedLuts = false;
         }
 
@@ -284,6 +300,21 @@ namespace Water.Ocean
             target.Release();
             CoreUtils.Destroy(target);
             target = null;
+        }
+
+        private readonly struct AtmosphereMediumKey : IEquatable<AtmosphereMediumKey>
+        {
+            public readonly float RayleighScale, MieScale, OzoneScale;
+
+            public AtmosphereMediumKey(Vector4 rayleighMie)
+            {
+                RayleighScale = rayleighMie.x;
+                MieScale = rayleighMie.y;
+                OzoneScale = rayleighMie.w;
+            }
+
+            public bool Equals(AtmosphereMediumKey other) =>
+                RayleighScale == other.RayleighScale && MieScale == other.MieScale && OzoneScale == other.OzoneScale;
         }
 
         private readonly struct AtmosphereLutKey : IEquatable<AtmosphereLutKey>

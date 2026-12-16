@@ -268,7 +268,7 @@ public sealed class OceanVolumetricCloudsEditModeTests
         Assert.That(Shader.GetGlobalTexture("_OceanCloudShadowMap"), Is.Null);
         Assert.That(Shader.GetGlobalVector(ShadowParams), Is.EqualTo(Vector4.zero));
         Assert.That(Shader.GetGlobalFloat(DebugMode), Is.Zero);
-        Assert.That(Shader.GetGlobalFloat(Weight), Is.Zero);
+        Assert.That(Shader.GetGlobalFloat(Weight), Is.EqualTo(1f));
     }
 
     [Test]

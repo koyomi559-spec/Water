@@ -274,9 +274,8 @@ float4 TraceClouds(float3 origin, float3 ray, int maxSteps, float jitter, bool f
         float phase2 = DualPhase(cosine, anisotropy, 0.25);
         float scatterGain = max(0.55, saturate(_OceanVolCloudLightParams.y));
         float t = interval.x + baseStep * jitter;
-        float prevDs = 0.0;
-        bool skipped = false;
         bool inCloud = false;
+        int emptyFineSteps = 0;
         [loop]
         for (int i = 0; i < maxSteps && t < interval.y - 1e-5 && transmittance > 0.005; ++i)
         {
@@ -284,32 +283,38 @@ float4 TraceClouds(float3 origin, float3 ray, int maxSteps, float jitter, bool f
             float ds = min(baseStep * distScale, interval.y - t);
             float sampleDistance = t;
             float3 p = origin + ray * sampleDistance;
+            if (!inCloud)
+            {
+                float coarseDensity = CloudDensity(p, false, sampleDistance);
+                ++steps;
+                if (coarseDensity < 0.001)
+                {
+                    t += min(2.0 * ds, interval.y - t);
+                    continue;
+                }
+                inCloud = true;
+                emptyFineSteps = 0;
+                if (t > interval.x)
+                {
+                    t = max(interval.x, t - ds);
+                    continue;
+                }
+            }
+
             float density = CloudDensity(p, true, sampleDistance);
             ++steps;
             if (density < 0.001)
             {
-                skipped = false;
-                if (!inCloud)
+                ++emptyFineSteps;
+                if (emptyFineSteps >= 2)
                 {
-                    float ahead = min(1.6 * ds, interval.y - t);
-                    if (ahead > ds && CloudDensity(origin + ray * (t + ahead), false, t + ahead) < 0.001)
-                    {
-                        ds = ahead;
-                        prevDs = ahead;
-                        skipped = true;
-                    }
+                    inCloud = false;
+                    emptyFineSteps = 0;
                 }
-                inCloud = false;
                 t += ds;
                 continue;
             }
-            inCloud = true;
-            if (skipped)
-            {
-                t = max(interval.x, t - 0.5 * prevDs);
-                skipped = false;
-                continue;
-            }
+            emptyFineSteps = 0;
 
             float height = saturate((length(p) - kPlanetRadiusKm - CloudBottomKm()) / CloudThicknessKm());
             float sigma = density * 1.85 * _OceanVolumetricCloudWeight;

@@ -88,13 +88,13 @@ public sealed class OceanSeaMistEditModeTests
         Assert.That(source, Does.Not.Contain("#include"));
         string[] names = Regex.Matches(source, @"(?m)^\s*#pragma\s+kernel\s+(\w+)").Cast<Match>()
             .Select(m => m.Groups[1].Value).ToArray();
-        Assert.That(names, Is.EqualTo(new[] { "CS_InjectAndScatter", "CS_TemporalReproject", "CS_AccumulateSlices" }));
+        Assert.That(names, Is.EqualTo(new[] { "CS_InjectAndScatter", "CS_AccumulateSlices" }));
         var compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(ComputePath);
         Assert.That(compute, Is.Not.Null);
         for (int i = 0; i < names.Length; ++i)
         {
             compute.GetKernelThreadGroupSizes(compute.FindKernel(names[i]), out uint x, out uint y, out uint z);
-            Assert.That((x, y, z), Is.EqualTo((8u, 8u, i == 2 ? 1u : 4u)), names[i]);
+            Assert.That((x, y, z), Is.EqualTo((8u, 8u, i == 1 ? 1u : 4u)), names[i]);
         }
     }
 
@@ -203,18 +203,13 @@ public sealed class OceanSeaMistEditModeTests
         camera.enabled = false;
         camera.transform.position = Vector3.up * 0.4f;
 
-        var history = (Array)Field(FeatureType, "history").GetValue(feature);
-        object injected = Field(FeatureType, "injected").GetValue(feature);
+        Assert.That(Field(FeatureType, "injected"), Is.Null);
         object integrated = Field(FeatureType, "integrated").GetValue(feature);
         RenderTexture target = Target(integrated);
-        foreach (object handle in new[] { injected, integrated, history.GetValue(0), history.GetValue(1) })
-        {
-            RenderTexture texture = Target(handle);
-            Assert.That(texture.dimension, Is.EqualTo(TextureDimension.Tex3D));
-            Assert.That((texture.width, texture.height, texture.volumeDepth), Is.EqualTo((128, 72, 64)));
-            Assert.That(texture.graphicsFormat, Is.EqualTo(format));
-            Assert.That(texture.enableRandomWrite, Is.True);
-        }
+        Assert.That(target.dimension, Is.EqualTo(TextureDimension.Tex3D));
+        Assert.That((target.width, target.height, target.volumeDepth), Is.EqualTo((128, 72, 64)));
+        Assert.That(target.graphicsFormat, Is.EqualTo(format));
+        Assert.That(target.enableRandomWrite, Is.True);
 
         var pointLight = new VisibleLight
         {
@@ -248,12 +243,34 @@ public sealed class OceanSeaMistEditModeTests
         Dispatch(feature, camera, lights, 4);
         Assert.That(ReadCenter(target, 40), Is.EqualTo(new Color(0f, 0f, 0f, 1f)));
 
+        var secondaryCameraGo = Track(new GameObject("E14 secondary camera"));
+        var secondaryCamera = secondaryCameraGo.AddComponent<Camera>();
+        secondaryCamera.enabled = false;
+        secondaryCamera.transform.position = new Vector3(120f, 35f, -80f);
+        Dispatch(feature, secondaryCamera, default, 0);
+
+        var states = (System.Collections.IDictionary)Field(FeatureType, "cameraStates").GetValue(feature);
+        Assert.That(states.Count, Is.EqualTo(2));
+        object primaryState = states[camera];
+        var primaryHistory = (Array)primaryState.GetType().GetField("history").GetValue(primaryState);
+        foreach (object handle in primaryHistory)
+        {
+            RenderTexture texture = Target(handle);
+            Assert.That(texture.dimension, Is.EqualTo(TextureDimension.Tex3D));
+            Assert.That((texture.width, texture.height, texture.volumeDepth), Is.EqualTo((128, 72, 64)));
+            Assert.That(texture.graphicsFormat, Is.EqualTo(format));
+            Assert.That(texture.enableRandomWrite, Is.True);
+        }
+        Assert.That(primaryState.GetType().GetField("historyValid").GetValue(primaryState), Is.True);
+
+        Object.DestroyImmediate(secondaryCameraGo);
+        Dispatch(feature, camera, lights, 4);
+        Assert.That(states.Count, Is.EqualTo(1));
+
         ((IDisposable)feature).Dispose();
-        Assert.That(Field(FeatureType, "injected").GetValue(feature), Is.Null);
         Assert.That(Field(FeatureType, "integrated").GetValue(feature), Is.Null);
         Assert.That(Field(FeatureType, "fallbackNoise").GetValue(feature), Is.Null);
-        Assert.That(history.GetValue(0), Is.Null);
-        Assert.That(history.GetValue(1), Is.Null);
+        Assert.That(states.Count, Is.Zero);
         Assert.That(ActiveFeature.GetValue(null), Is.Null);
         Assert.That(Shader.GetGlobalVector(MistParams), Is.EqualTo(Vector4.zero));
         Assert.That(Shader.GetGlobalFloat(DebugMode), Is.Zero);

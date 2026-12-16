@@ -653,7 +653,6 @@ namespace Water.Ocean
             if (ActiveInstance == this)
             {
                 ClearFrameGlobals(null);
-                Shader.SetGlobalFloat(WeightId, 0f);
                 Shader.SetGlobalTexture(ColorBufferId, null);
                 Shader.SetGlobalTexture(DepthBufferId, null);
                 Shader.SetGlobalTexture(WeatherDebugId, null);

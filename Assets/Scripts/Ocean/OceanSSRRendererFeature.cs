@@ -231,20 +231,29 @@ namespace Water.Ocean
                 cmd.SetGlobalFloat(ProbeWeightId, 0f);
             }
 
-            private CameraPyramids GetTargets(Camera camera)
+            private void PruneExpiredCameras()
             {
-                if (cameras.TryGetValue(camera, out CameraPyramids targets))
-                    return targets;
-
+                expiredCameras.Clear();
                 foreach (KeyValuePair<Camera, CameraPyramids> entry in cameras)
+                {
                     if (entry.Key == null)
                         expiredCameras.Add(entry.Key);
-                foreach (Camera expired in expiredCameras)
+                }
+                for (int i = 0; i < expiredCameras.Count; ++i)
                 {
+                    Camera expired = expiredCameras[i];
                     cameras[expired].Release();
                     cameras.Remove(expired);
                 }
                 expiredCameras.Clear();
+            }
+
+            private CameraPyramids GetTargets(Camera camera)
+            {
+                if (cameras.Count > 1)
+                    PruneExpiredCameras();
+                if (cameras.TryGetValue(camera, out CameraPyramids targets))
+                    return targets;
 
                 targets = new CameraPyramids();
                 cameras.Add(camera, targets);
