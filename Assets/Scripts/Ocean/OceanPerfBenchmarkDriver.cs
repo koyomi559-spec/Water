@@ -1,4 +1,3 @@
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -18,15 +17,66 @@ namespace Water.Ocean
     /// CLI-gated standalone Tier 2 GPU performance harness.
     /// Completely dormant unless launched with "-perf-output <csvPath>".
     /// Never alters visual formulas; only toggles isolated subsystems for ablation or A/B benchmarks.
+    /// Class shell stays compiled in Release builds to avoid Missing Script warnings if serialized.
     /// </summary>
     public sealed class OceanPerfBenchmarkDriver : MonoBehaviour
     {
         public static bool CandidateActive { get; private set; } = true;
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        internal const byte VariantBase = 0;
+        internal const byte VariantOpt = 1;
+
+        internal readonly struct SampleRow
+        {
+            public readonly int BlockIndex;
+            public readonly byte VariantCode;
+            public readonly int FrameIndex;
+            public readonly byte Status;
+            public readonly double GpuMs;
+            public readonly double FrameMs;
+            public readonly double CpuMs;
+            public readonly double CpuMainMs;
+            public readonly double CpuRenderMs;
+            public readonly double CpuPresentWaitMs;
+            public readonly double DxgiWaitMs;
+            public readonly double GfxPresentWaitMs;
+            public readonly long DrawCalls;
+            public readonly long SetPassCalls;
+            public readonly long Batches;
+            public readonly long Triangles;
+            public readonly long Vertices;
+
+            public SampleRow(int blockIndex, byte variantCode, int frameIndex, byte status,
+                double gpuMs, double frameMs, double cpuMs, double cpuMainMs, double cpuRenderMs,
+                double cpuPresentWaitMs, double dxgiWaitMs, double gfxPresentWaitMs,
+                long drawCalls, long setPassCalls, long batches, long triangles, long vertices)
+            {
+                BlockIndex = blockIndex;
+                VariantCode = variantCode;
+                FrameIndex = frameIndex;
+                Status = status;
+                GpuMs = gpuMs;
+                FrameMs = frameMs;
+                CpuMs = cpuMs;
+                CpuMainMs = cpuMainMs;
+                CpuRenderMs = cpuRenderMs;
+                CpuPresentWaitMs = cpuPresentWaitMs;
+                DxgiWaitMs = dxgiWaitMs;
+                GfxPresentWaitMs = gfxPresentWaitMs;
+                DrawCalls = drawCalls;
+                SetPassCalls = setPassCalls;
+                Batches = batches;
+                Triangles = triangles;
+                Vertices = vertices;
+            }
+        }
+
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         private string outputPath;
         private string mode = "sweep";       // "sweep" | "ablation"
-        private string target = "none";      // "aa" | "ssao" | "clouds" | "ssr" | "seamist" | "fft" | "ocean_draw" | "shadows" | "dynwave"
+        private string target = "none";      // "none" | "aa" (A/A null) | "taa" | "candidate" | "ssao" | "ssao_half" | "clouds" | "ssr" | "seamist" | "atmo" | "motion" | "fft" | "ocean_draw" | "shadows" | "dynwave"
         private string cameraId = "CAM-04-CoastalHero";
         private string presetName = "GoldenCinematic";
         private int blocks = 3;
@@ -37,7 +87,9 @@ namespace Water.Ocean
 
         private readonly FrameTiming[] timingBuffer = new FrameTiming[1];
         private Stopwatch frameWatch;
-        private StreamWriter writer;
+        private SampleRow[] samples;
+        private int sampleCount;
+        private bool resultsWritten;
 
         private ProfilerRecorder drawCallsRec;
         private ProfilerRecorder setPassRec;
@@ -50,7 +102,7 @@ namespace Water.Ocean
         private struct PhaseStep
         {
             public int BlockIndex;
-            public string Variant; // "base" or "opt"
+            public byte VariantCode;
             public bool ApplyAblation;
         }
 
@@ -59,15 +111,49 @@ namespace Water.Ocean
         private int phaseFrame;
         private bool inWarmup = true;
         private bool configured;
+        private ulong lastTimingCompleteTimestamp;
+        private int duplicateTimingFrames;
+        private int initialScreenWidth;
+        private int initialScreenHeight;
+        private int resolutionDriftFrames;
+        private bool frameTimingFeatureEnabled;
 
         // Cached scene targets for clean, reversible toggles
         private ScriptableRendererFeature targetFeature;
         private bool originalFeatureActive;
+        private bool hasSavedSsaoSettings;
+        private object originalSsaoDownsample;
+        private object originalSsaoSource;
+        private UniversalAdditionalCameraData mainCameraData;
+        private AntialiasingMode originalAntialiasing;
+        private OceanCameraController cameraController;
+        private bool originalCameraControllerEnabled;
         private InitialSpectrumGenerator[] spectrumGenerators;
         private MeshRenderer oceanRenderer;
         private OceanDynamicWaveSimulator dynamicWaveSim;
         private Light sunLight;
         private LightShadows originalShadows;
+
+        internal static double ReadRecorderMilliseconds(bool valid, long rawNanoseconds) =>
+            valid ? rawNanoseconds * 1e-6 : -1.0;
+
+        internal static bool IsFreshFrameTiming(uint got, ulong cpuTimeFrameComplete, ref ulong lastTimestamp)
+        {
+            if (got == 0)
+                return false;
+            if (cpuTimeFrameComplete != 0 && cpuTimeFrameComplete == lastTimestamp)
+                return false;
+            lastTimestamp = cpuTimeFrameComplete;
+            return true;
+        }
+
+        internal static bool IsSupportedTarget(string targetName) => targetName switch
+        {
+            "none" or "aa" or "taa" or "candidate" or "ssao" or "ssao_half"
+                or "clouds" or "ssr" or "seamist" or "atmo" or "motion"
+                or "fft" or "ocean_draw" or "shadows" or "dynwave" => true,
+            _ => false
+        };
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void BootstrapFromCommandLine()
@@ -101,11 +187,32 @@ namespace Water.Ocean
             Application.targetFrameRate = -1;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
 
+            if (!IsSupportedTarget(target))
+            {
+                Debug.LogError($"[OceanPerfBenchmark] Unsupported -perf-target '{target}'. Aborting capture.");
+                Application.Quit(2);
+                return;
+            }
+
+            frameTimingFeatureEnabled = FrameTimingManager.IsFeatureEnabled();
+            if (!frameTimingFeatureEnabled)
+                Debug.LogError("[OceanPerfBenchmark] FrameTimingManager.IsFeatureEnabled() is false; enableFrameTimingStats must be enabled in PlayerSettings.");
+
+            initialScreenWidth = Screen.width;
+            initialScreenHeight = Screen.height;
+            lastTimingCompleteTimestamp = 0;
+            duplicateTimingFrames = 0;
+            resolutionDriftFrames = 0;
+
             ConfigureSceneAndCamera();
             ResolveTargets();
             BuildSchedule();
             OpenRecorders();
-            OpenOutputFiles();
+
+            int totalSamples = schedule.Count * framesPerState;
+            samples = new SampleRow[Math.Max(1, totalSamples)];
+            sampleCount = 0;
+            resultsWritten = false;
 
             frameWatch = Stopwatch.StartNew();
             inWarmup = true;
@@ -125,11 +232,22 @@ namespace Water.Ocean
             else if (string.Equals(presetName, "NordicStorm", StringComparison.OrdinalIgnoreCase))
                 profile = BuiltInOceanProfile.NordicStorm;
             if (atmo != null)
-                atmo.ApplyProfile(profile);
+                atmo.ApplyProfile(profile, applyBandGenerators: true);
+
+            cameraController = FindObjectOfType<OceanCameraController>();
+            if (cameraController != null)
+            {
+                originalCameraControllerEnabled = cameraController.enabled;
+                cameraController.enabled = false;
+            }
 
             var cam = Camera.main;
             if (cam != null)
             {
+                mainCameraData = cam.GetComponent<UniversalAdditionalCameraData>();
+                if (mainCameraData != null)
+                    originalAntialiasing = mainCameraData.antialiasing;
+
                 switch (cameraId)
                 {
                     case "CAM-01-CloseBuoy":
@@ -205,10 +323,58 @@ namespace Water.Ocean
             {
                 targetFeature = FindRendererFeature(featureName);
                 if (targetFeature != null)
+                {
                     originalFeatureActive = targetFeature.isActive;
+                    if (target == "ssao_half")
+                        CaptureOriginalSsaoSettings();
+                }
                 else
+                {
                     Debug.LogWarning($"[OceanPerfBenchmark] RendererFeature '{featureName}' not found.");
+                }
             }
+        }
+
+        private void CaptureOriginalSsaoSettings()
+        {
+            if (targetFeature == null)
+                return;
+            var settingsField = targetFeature.GetType().GetField("m_Settings",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            object settingsObj = settingsField?.GetValue(targetFeature);
+            if (settingsObj == null)
+                return;
+            var dsField = settingsObj.GetType().GetField("Downsample",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            var srcField = settingsObj.GetType().GetField("Source",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (dsField != null && srcField != null)
+            {
+                originalSsaoDownsample = dsField.GetValue(settingsObj);
+                originalSsaoSource = srcField.GetValue(settingsObj);
+                hasSavedSsaoSettings = true;
+            }
+        }
+
+        private void RestoreOriginalSsaoSettings()
+        {
+            if (!hasSavedSsaoSettings || targetFeature == null)
+                return;
+            var settingsField = targetFeature.GetType().GetField("m_Settings",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            object settingsObj = settingsField?.GetValue(targetFeature);
+            if (settingsObj == null)
+                return;
+            var dsField = settingsObj.GetType().GetField("Downsample",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            var srcField = settingsObj.GetType().GetField("Source",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (dsField != null)
+                dsField.SetValue(settingsObj, originalSsaoDownsample);
+            if (srcField != null)
+                srcField.SetValue(settingsObj, originalSsaoSource);
+            targetFeature.Create();
+            hasSavedSsaoSettings = false;
         }
 
         private static ScriptableRendererFeature FindRendererFeature(string name)
@@ -245,20 +411,20 @@ namespace Water.Ocean
                 {
                     if (!reverseOrder)
                     {
-                        schedule.Add(new PhaseStep { BlockIndex = b, Variant = "base", ApplyAblation = false });
-                        schedule.Add(new PhaseStep { BlockIndex = b, Variant = "opt", ApplyAblation = true });
+                        schedule.Add(new PhaseStep { BlockIndex = b, VariantCode = VariantBase, ApplyAblation = false });
+                        schedule.Add(new PhaseStep { BlockIndex = b, VariantCode = VariantOpt, ApplyAblation = true });
                     }
                     else
                     {
-                        schedule.Add(new PhaseStep { BlockIndex = b, Variant = "opt", ApplyAblation = true });
-                        schedule.Add(new PhaseStep { BlockIndex = b, Variant = "base", ApplyAblation = false });
+                        schedule.Add(new PhaseStep { BlockIndex = b, VariantCode = VariantOpt, ApplyAblation = true });
+                        schedule.Add(new PhaseStep { BlockIndex = b, VariantCode = VariantBase, ApplyAblation = false });
                     }
                 }
             }
             else
             {
                 for (int b = 1; b <= blocks; b++)
-                    schedule.Add(new PhaseStep { BlockIndex = b, Variant = "base", ApplyAblation = false });
+                    schedule.Add(new PhaseStep { BlockIndex = b, VariantCode = VariantBase, ApplyAblation = false });
             }
         }
 
@@ -266,9 +432,13 @@ namespace Water.Ocean
         {
             switch (target)
             {
-                case "aa":
+                case "aa":   // Intentional A/A null calibration (base == opt)
                 case "none":
                     CandidateActive = true;
+                    break;
+                case "taa":
+                    if (mainCameraData != null)
+                        mainCameraData.antialiasing = ablated ? AntialiasingMode.None : originalAntialiasing;
                     break;
                 case "candidate":
                     CandidateActive = ablated;
@@ -330,6 +500,18 @@ namespace Water.Ocean
             }
         }
 
+        private void RestoreAllTargets()
+        {
+            if (target == "ssao_half")
+                RestoreOriginalSsaoSettings();
+            else
+                ApplyState(false);
+
+            if (cameraController != null)
+                cameraController.enabled = originalCameraControllerEnabled;
+            CandidateActive = true;
+        }
+
         private void OpenRecorders()
         {
             drawCallsRec = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
@@ -341,8 +523,12 @@ namespace Water.Ocean
             presentWaitRec = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Gfx.WaitForPresentOnGfxThread");
         }
 
-        private void OpenOutputFiles()
+        private void WriteOutputFiles()
         {
+            if (resultsWritten || string.IsNullOrWhiteSpace(outputPath))
+                return;
+            resultsWritten = true;
+
             string dir = Path.GetDirectoryName(outputPath);
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
@@ -352,23 +538,44 @@ namespace Water.Ocean
             cfg.AppendLine($"gpu={SystemInfo.graphicsDeviceName}");
             cfg.AppendLine($"api={SystemInfo.graphicsDeviceType}");
             cfg.AppendLine($"vram_mb={SystemInfo.graphicsMemorySize}");
-            cfg.AppendLine($"resolution={Screen.width}x{Screen.height}");
+            cfg.AppendLine($"resolution={initialScreenWidth}x{initialScreenHeight}");
+            cfg.AppendLine($"resolution_final={Screen.width}x{Screen.height}");
+            cfg.AppendLine($"resolution_drift_frames={resolutionDriftFrames}");
             cfg.AppendLine($"fullscreen={Screen.fullScreenMode}");
             cfg.AppendLine($"vsync={QualitySettings.vSyncCount}");
             cfg.AppendLine($"target_fps={Application.targetFrameRate}");
+            cfg.AppendLine($"frame_timing_enabled={frameTimingFeatureEnabled}");
+            cfg.AppendLine($"duplicate_timing_frames={duplicateTimingFrames}");
+            cfg.AppendLine($"dxgi_wait_valid={dxgiWaitRec.Valid}");
+            cfg.AppendLine($"gfx_present_wait_valid={presentWaitRec.Valid}");
+            cfg.AppendLine($"draw_calls_valid={drawCallsRec.Valid}");
             cfg.AppendLine($"mode={mode}");
             cfg.AppendLine($"target={target}");
             cfg.AppendLine($"camera={cameraId}");
             cfg.AppendLine($"preset={presetName}");
             cfg.AppendLine($"blocks={blocks}");
             cfg.AppendLine($"frames_per_state={framesPerState}");
+            cfg.AppendLine($"samples_recorded={sampleCount}");
             cfg.AppendLine($"reverse={reverseOrder}");
             cfg.AppendLine($"feature_found={(targetFeature != null ? targetFeature.name : "none")}");
             File.WriteAllText(outputPath + ".config.txt", cfg.ToString(), new UTF8Encoding(false));
 
-            writer = new StreamWriter(outputPath, false, new UTF8Encoding(false));
-            writer.WriteLine(
-                "block,variant,frame_idx,status,gpu_frame_ms,frame_ms,cpu_frame_ms,cpu_main_ms,cpu_render_ms,present_wait_ms,dxgi_ms,draw_calls,setpass_calls,batches,triangles,vertices");
+            using (var writer = new StreamWriter(outputPath, false, new UTF8Encoding(false), 65536))
+            {
+                writer.WriteLine(
+                    "block,variant,frame_idx,status,gpu_frame_ms,frame_ms,cpu_frame_ms,cpu_main_ms,cpu_render_ms,cpu_present_wait_ms,dxgi_wait_ms,gfx_present_wait_ms,draw_calls,setpass_calls,batches,triangles,vertices");
+                for (int i = 0; i < sampleCount; ++i)
+                {
+                    SampleRow r = samples[i];
+                    string variant = r.VariantCode == VariantOpt ? "opt" : "base";
+                    writer.WriteLine(string.Format(Inv,
+                        "{0},{1},{2},{3},{4:F6},{5:F6},{6:F6},{7:F6},{8:F6},{9:F6},{10:F6},{11:F6},{12},{13},{14},{15},{16}",
+                        r.BlockIndex, variant, r.FrameIndex, r.Status,
+                        r.GpuMs, r.FrameMs, r.CpuMs, r.CpuMainMs, r.CpuRenderMs,
+                        r.CpuPresentWaitMs, r.DxgiWaitMs, r.GfxPresentWaitMs,
+                        r.DrawCalls, r.SetPassCalls, r.Batches, r.Triangles, r.Vertices));
+                }
+            }
         }
 
         private void LateUpdate()
@@ -387,6 +594,8 @@ namespace Water.Ocean
 
             if (inWarmup)
             {
+                if (got > 0)
+                    lastTimingCompleteTimestamp = timingBuffer[0].cpuTimeFrameComplete;
                 phaseFrame++;
                 if (phaseFrame >= neededWarmup)
                 {
@@ -396,17 +605,22 @@ namespace Water.Ocean
                 return;
             }
 
-            double gpuMs = got > 0 ? timingBuffer[0].gpuFrameTime : 0.0;
-            double cpuMs = got > 0 ? timingBuffer[0].cpuFrameTime : 0.0;
-            double cpuMainMs = got > 0 ? timingBuffer[0].cpuMainThreadFrameTime : 0.0;
-            double cpuRenderMs = got > 0 ? timingBuffer[0].cpuRenderThreadFrameTime : 0.0;
-            double presentWaitMs = got > 0 ? timingBuffer[0].cpuMainThreadPresentWaitTime : 0.0;
-            double dxgiMs = dxgiWaitRec.Valid && dxgiWaitRec.LastValue > 0
-                ? dxgiWaitRec.LastValue * 1e-6
-                : (presentWaitRec.Valid && presentWaitRec.LastValue > 0
-                    ? presentWaitRec.LastValue * 1e-6
-                    : presentWaitMs);
-            int status = (got > 0 && gpuMs > 0.01 && gpuMs < 250.0) ? 1 : 0;
+            if (Screen.width != initialScreenWidth || Screen.height != initialScreenHeight)
+                resolutionDriftFrames++;
+
+            ulong timingStamp = got > 0 ? timingBuffer[0].cpuTimeFrameComplete : 0UL;
+            bool freshTiming = IsFreshFrameTiming(got, timingStamp, ref lastTimingCompleteTimestamp);
+            if (got > 0 && !freshTiming)
+                duplicateTimingFrames++;
+
+            double gpuMs = freshTiming ? timingBuffer[0].gpuFrameTime : 0.0;
+            double cpuMs = freshTiming ? timingBuffer[0].cpuFrameTime : 0.0;
+            double cpuMainMs = freshTiming ? timingBuffer[0].cpuMainThreadFrameTime : 0.0;
+            double cpuRenderMs = freshTiming ? timingBuffer[0].cpuRenderThreadFrameTime : 0.0;
+            double cpuPresentWaitMs = freshTiming ? timingBuffer[0].cpuMainThreadPresentWaitTime : -1.0;
+            double dxgiWaitMs = ReadRecorderMilliseconds(dxgiWaitRec.Valid, dxgiWaitRec.LastValue);
+            double gfxPresentWaitMs = ReadRecorderMilliseconds(presentWaitRec.Valid, presentWaitRec.LastValue);
+            byte status = (byte)((freshTiming && gpuMs > 0.01 && gpuMs < 250.0) ? 1 : 0);
 
             long drawCalls = drawCallsRec.Valid ? drawCallsRec.LastValue : -1;
             long setPass = setPassRec.Valid ? setPassRec.LastValue : -1;
@@ -414,11 +628,14 @@ namespace Water.Ocean
             long triangles = trianglesRec.Valid ? trianglesRec.LastValue : -1;
             long vertices = verticesRec.Valid ? verticesRec.LastValue : -1;
 
-            writer.WriteLine(string.Format(Inv,
-                "{0},{1},{2},{3},{4:F6},{5:F6},{6:F6},{7:F6},{8:F6},{9:F6},{10:F6},{11},{12},{13},{14},{15}",
-                step.BlockIndex, step.Variant, phaseFrame, status,
-                gpuMs, frameMs, cpuMs, cpuMainMs, cpuRenderMs, presentWaitMs, dxgiMs,
-                drawCalls, setPass, batches, triangles, vertices));
+            if (sampleCount < samples.Length)
+            {
+                samples[sampleCount++] = new SampleRow(
+                    step.BlockIndex, step.VariantCode, phaseFrame, status,
+                    gpuMs, frameMs, cpuMs, cpuMainMs, cpuRenderMs,
+                    cpuPresentWaitMs, dxgiWaitMs, gfxPresentWaitMs,
+                    drawCalls, setPass, batches, triangles, vertices);
+            }
 
             phaseFrame++;
             if (phaseFrame >= framesPerState)
@@ -439,21 +656,20 @@ namespace Water.Ocean
 
         private void FinishAndQuit()
         {
-            ApplyState(false);
-            CandidateActive = true;
-            writer?.Flush();
-            writer?.Dispose();
-            writer = null;
+            RestoreAllTargets();
+            WriteOutputFiles();
             CloseRecorders();
-            Debug.Log($"[OceanPerfBenchmark] PERF_CAPTURE_DONE output={outputPath}");
+            Debug.Log($"[OceanPerfBenchmark] PERF_CAPTURE_DONE output={outputPath} samples={sampleCount} dup_timings={duplicateTimingFrames} res_drift={resolutionDriftFrames}");
             Application.Quit(0);
         }
 
         private void OnDestroy()
         {
-            writer?.Flush();
-            writer?.Dispose();
-            writer = null;
+            if (configured)
+            {
+                RestoreAllTargets();
+                WriteOutputFiles();
+            }
             CloseRecorders();
         }
 
@@ -490,6 +706,6 @@ namespace Water.Ocean
 
         private static int ParseInt(string text, int fallback) =>
             int.TryParse(text, NumberStyles.Integer, Inv, out int v) && v > 0 ? v : fallback;
+#endif
     }
 }
-#endif
